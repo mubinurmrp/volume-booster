@@ -55,6 +55,13 @@ class BoostService : Service() {
             return START_NOT_STICKY
         }
 
+        try {
+            val amS = getSystemService(AUDIO_SERVICE) as AudioManager
+            val maxS = amS.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val curS = amS.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (curS < maxS) level = curS.toFloat() / maxS * 0.5f
+            else if (level < 0.5f) level = 0.5f
+        } catch (ex: Exception) {}
         var changed = false
         if (act == A_UP) { level += 0.05f; changed = true }
         if (act == A_DOWN) { level -= 0.05f; changed = true }

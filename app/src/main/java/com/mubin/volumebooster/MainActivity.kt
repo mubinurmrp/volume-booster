@@ -389,9 +389,75 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        registerWatchers()
         if (ready) {
             level = prefs.getFloat("level", level)
+            syncFromSystem()
             applyLevel(level)
         }
+    }
+
+    private var watching = false
+
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+        if (key == "level") {
+            val v = sp.getFloat("level", level)
+            if (Math.abs(v - level) > 0.002f) runOnUiThread { showLevel(v) }
+        }
+    }
+
+    private val volReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: android.content.Intent?) {
+            if (!ready) return
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val expected = ((if (level <= 0.5f) level / 0.5f else 1f) * max).roundToInt()
+            if (cur == expected) return
+            var v = level
+            if (cur < max) v = cur.toFloat() / max * 0.5f
+            else if (level < 0.5f) v = 0.5f
+            showLevel(v)
+        }
+    }
+
+    private fun registerWatchers() {
+        if (watching) return
+        watching = true
+        prefs.registerOnSharedPreferenceChangeListener(prefListener)
+        val f = android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(volReceiver, f, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(volReceiver, f)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (watching) {
+            watching = false
+            try { prefs.unregisterOnSharedPreferenceChangeListener(prefListener) } catch (ex: Exception) {}
+            try { unregisterReceiver(volReceiver) } catch (ex: Exception) {}
+        }
+    }
+
+    private fun syncFromSystem() {
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (cur < max) level = cur.toFloat() / max * 0.5f
+        else if (level < 0.5f) level = 0.5f
+    }
+
+    private fun showLevel(v: Float) {
+        level = v.coerceIn(0f, 1f)
+        val db = if (level > 0.5f) (level - 0.5f) / 0.5f * maxDb else 0f
+        AudioEngine.setBoostDb(db)
+        val sysFrac = if (level <= 0.5f) level / 0.5f else 1f
+        val pct = if (db > 0f) (100 * 10.0.pow(db / 20.0)).roundToInt() else (sysFrac * 100).roundToInt()
+        knob.value = level
+        knob.centerText = "$pct%"
+        knob.subText = if (db > 0f) String.format("+%.1f dB", db) else "System"
+        seek.progress = (level * 1000).toInt()
+        save()
     }
 }
