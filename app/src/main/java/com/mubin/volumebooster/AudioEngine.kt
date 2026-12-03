@@ -12,6 +12,8 @@ object Presets {
         Preset(n, floatArrayOf(a / 10f, b / 10f, c / 10f, d / 10f, e / 10f), bass, virt)
 
     val all = listOf(
+        p("Realme Clear", -1, -2, 1, 2, 1, 150, 250),
+        p("Realme Rich", 1, -1, 1, 2, 2, 300, 350),
         p("Studio Reference", 1, 0, 0, 1, 2, 100, 150),
         p("Earphone Pro", 3, 1, -1, 2, 3, 300, 400),
         p("Deep Bass Pro", 4, 1, -1, 0, 1, 450, 200),
