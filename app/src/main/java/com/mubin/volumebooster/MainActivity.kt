@@ -59,6 +59,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = BG
         buildUi()
         restoreState()
+        startBoost()
         ready = true
         if (!AudioEngine.supported) {
             Toast.makeText(this, "Boost is not supported on this phone", Toast.LENGTH_LONG).show()
@@ -373,5 +374,24 @@ class MainActivity : Activity() {
         }
         applyLevel(level)
         refreshEqUi()
+    }
+
+    private fun startBoost() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        try {
+            startForegroundService(android.content.Intent(this, BoostService::class.java))
+        } catch (ex: Exception) {}
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (ready) {
+            level = prefs.getFloat("level", level)
+            applyLevel(level)
+        }
     }
 }
