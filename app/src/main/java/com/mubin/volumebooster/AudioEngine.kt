@@ -12,31 +12,12 @@ object Presets {
         Preset(n, floatArrayOf(a / 10f, b / 10f, c / 10f, d / 10f, e / 10f), bass, virt)
 
     val all = listOf(
-        p("Normal", 0, 0, 0, 0, 0, 0, 0),
-        p("Flat", 0, 0, 0, 0, 0, 0, 0),
-        p("Bass", 8, 6, 3, 0, 0, 600, 0),
-        p("Super Bass", 10, 8, 2, 0, 0, 900, 0),
-        p("Electronic Bass", 8, 6, 0, 3, 4, 700, 300),
-        p("Flow Bass", 7, 5, 4, 0, -1, 500, 200),
-        p("Deep", 8, 5, -2, -4, -5, 700, 0),
-        p("Treble Boost", 0, 0, 0, 5, 8, 0, 0),
-        p("Vocal Boost", -3, 0, 5, 5, 1, 0, 0),
-        p("Electronic", 5, 3, -2, 4, 5, 300, 300),
-        p("Dance", 7, 4, 0, 3, 4, 500, 400),
-        p("Party", 7, 3, 0, 4, 7, 600, 600),
-        p("DJ", 6, 3, 0, 4, 6, 500, 500),
-        p("Hip Hop", 6, 4, 1, 2, 3, 600, 200),
-        p("R&B", 5, 7, 2, -2, 3, 400, 200),
-        p("Rock", 5, 3, -3, 3, 6, 300, 200),
-        p("Heavy Metal", 6, 2, -1, 5, 4, 300, 200),
-        p("Pop", -2, 3, 5, 3, -2, 200, 200),
-        p("Jazz", 3, 2, -2, 2, 5, 0, 200),
-        p("Classical", 4, 3, -2, 3, 4, 0, 300),
-        p("Acoustic", 4, 2, 2, 3, 3, 0, 200),
-        p("Folk", 2, 0, 2, 3, 1, 0, 0),
-        p("Head Phones", 3, 5, 2, -1, 3, 300, 600),
-        p("Studio", 2, 1, 1, 2, 3, 100, 300),
-        p("Night Mode", 2, 1, 0, -2, -4, 0, 0)
+        p("Studio Reference", 1, 0, 0, 1, 2, 100, 150),
+        p("Earphone Pro", 3, 1, -1, 2, 3, 300, 400),
+        p("Deep Bass Pro", 4, 1, -1, 0, 1, 450, 200),
+        p("Crystal Vocal", -1, -1, 2, 3, 2, 0, 200),
+        p("Concert Hall", 2, 1, 0, 2, 3, 200, 700),
+        p("Night Smooth", 2, 1, 0, -2, -3, 150, 200)
     )
 
     fun resample(src: FloatArray, n: Int): FloatArray {
