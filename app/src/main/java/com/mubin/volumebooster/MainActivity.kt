@@ -85,6 +85,15 @@ class MainActivity : Activity() {
         gear.textSize = 28f
         gear.setTextColor(ACCENT)
         gear.setOnClickListener { showSettings() }
+        val music = TextView(this)
+        music.text = "♫"
+        music.textSize = 28f
+        music.setTextColor(ACCENT)
+        music.setPadding(0, 0, dp(16), 0)
+        music.setOnClickListener {
+            startActivity(android.content.Intent(this, MusicActivity::class.java))
+        }
+        header.addView(music)
         header.addView(gear)
         root.addView(header)
 

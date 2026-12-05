@@ -47,6 +47,7 @@ class BoostService : Service() {
         val act = intent?.action
 
         if (act == A_STOP) {
+            Player.stop()
             level = level.coerceAtMost(0.5f)
             prefs.edit().putFloat("level", level).apply()
             AudioEngine.setBoostDb(0f)
