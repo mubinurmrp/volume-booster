@@ -1,15 +1,24 @@
 package com.mubin.volumebooster
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -19,14 +28,20 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
-    private val BG = 0xFF0E141B.toInt()
-    private val CARD = 0xFF1B2733.toInt()
+    private val BG1 = 0xFF0A0F18.toInt()
+    private val BG2 = 0xFF121B2D.toInt()
+    private val CARD = 0xFF182233.toInt()
     private val ACCENT = 0xFF00E5FF.toInt()
+    private val ACCENT2 = 0xFF7C4DFF.toInt()
+    private val GRAY = 0xFF8FA3B5.toInt()
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+    private val REQ_DELETE = 77
+    private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var am: AudioManager
     private lateinit var prefs: SharedPreferences
+
     private lateinit var knob: KnobView
     private lateinit var seek: SeekBar
     private lateinit var bassKnob: KnobView
@@ -44,9 +59,50 @@ class MainActivity : Activity() {
     private var eqOn = false
     private var presetName = "Choose preset"
     private var ready = false
+    private var watching = false
+
+    private lateinit var frame: FrameLayout
+    private lateinit var pager: PagerView
+    private lateinit var list: ListView
+    private lateinit var adapter: SongAdapter
+    private lateinit var countView: TextView
+    private lateinit var emptyText: TextView
+    private lateinit var mini: View
+    private lateinit var miniArt: ArtBox
+    private lateinit var miniTitle: TextView
+    private lateinit var miniArtist: TextView
+    private lateinit var miniPlay: IconView
+    private lateinit var full: View
+    private lateinit var bigArt: ArtBox
+    private lateinit var fullTitle: TextView
+    private lateinit var fullArtist: TextView
+    private lateinit var fullPlay: IconView
+    private lateinit var shuffleBtn: IconView
+    private lateinit var repeatBtn: IconView
+    private lateinit var seekFull: SeekBar
+    private lateinit var curTime: TextView
+    private lateinit var totTime: TextView
+    private val navIcons = ArrayList<IconView>()
+    private val navLabels = ArrayList<TextView>()
+    private var navSel = -1
+    private var dragging = false
+    private var shownId = -1L
+    private var pendingDelete: Song? = null
 
     private fun dp(x: Int): Int = (x * resources.displayMetrics.density).toInt()
     private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
+
+    private fun fmt(ms: Int): String {
+        val s = ms / 1000
+        return String.format("%d:%02d", s / 60, s % 60)
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            updateProgress()
+            handler.postDelayed(this, 500)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,22 +111,501 @@ class MainActivity : Activity() {
         AudioEngine.init()
         bandVals = FloatArray(AudioEngine.bandCount)
         maxDb = prefs.getFloat("maxDb", 9f)
-        window.statusBarColor = BG
-        window.navigationBarColor = BG
+        window.statusBarColor = BG1
+        window.navigationBarColor = BG2
         buildUi()
         restoreState()
-        startBoost()
         ready = true
+        startBoost()
+        if (hasAudioPerm()) loadSongs()
+        val miss = needed().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (miss.isNotEmpty()) requestPermissions(miss.toTypedArray(), 2)
         if (!AudioEngine.supported) {
             Toast.makeText(this, "Boost is not supported on this phone", Toast.LENGTH_LONG).show()
         }
     }
 
+    // ---------- permissions ----------
+    private fun needed(): Array<String> {
+        val l = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= 33) {
+            l.add(Manifest.permission.READ_MEDIA_AUDIO)
+            l.add(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            l.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            if (Build.VERSION.SDK_INT < 29) l.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+        return l.toTypedArray()
+    }
+
+    private fun hasAudioPerm(): Boolean {
+        val p = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+        return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+    }
+
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(code, p, r)
+        if (code == 2 && hasAudioPerm()) loadSongs()
+    }
+
+    private fun startBoost() {
+        try { startForegroundService(Intent(this, BoostService::class.java)) } catch (ex: Exception) {}
+    }
+
+    private fun ensureService() = startBoost()
+
+    // ---------- main layout ----------
     private fun buildUi() {
+        frame = FrameLayout(this)
+        frame.background = grad(BG1, BG2, 0f, GradientDrawable.Orientation.TOP_BOTTOM)
+
+        val main = LinearLayout(this)
+        main.orientation = LinearLayout.VERTICAL
+        main.setPadding(0, dp(28), 0, 0)
+
+        pager = PagerView(this)
+        val sw = resources.displayMetrics.widthPixels
+        val strip = LinearLayout(this)
+        strip.addView(buildMusicPage(), LinearLayout.LayoutParams(sw, MATCH))
+        strip.addView(buildVolumeRoot(), LinearLayout.LayoutParams(sw, MATCH))
+        pager.addView(strip, FrameLayout.LayoutParams(WRAP, MATCH))
+        pager.onPage = { pos -> setNav(if (pos < 0.5f) 0 else 1) }
+        main.addView(pager, lp(MATCH, 0, 1f))
+        main.addView(buildNav(), lp(MATCH, WRAP))
+        frame.addView(main, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        full = buildFullPlayer()
+        full.visibility = View.GONE
+        frame.addView(full, FrameLayout.LayoutParams(MATCH, MATCH))
+        setContentView(frame)
+        setNav(0)
+    }
+
+    private fun buildNav(): View {
+        val bar = LinearLayout(this)
+        bar.gravity = Gravity.CENTER
+        bar.setPadding(dp(16), dp(6), dp(16), dp(8))
+        bar.setBackgroundColor(0xFF0D1522.toInt())
+        val types = intArrayOf(Ic.NOTE, Ic.SPEAKER)
+        val names = arrayOf("Music", "Volume")
+        for (i in 0..1) {
+            val item = LinearLayout(this)
+            item.orientation = LinearLayout.VERTICAL
+            item.gravity = Gravity.CENTER
+            item.setPadding(0, dp(4), 0, dp(4))
+            val ic = IconView(this, types[i], GRAY)
+            val tv = TextView(this)
+            tv.text = names[i]
+            tv.textSize = 12f
+            tv.setTextColor(GRAY)
+            item.addView(ic, lp(dp(32), dp(32)))
+            item.addView(tv, lp(WRAP, WRAP))
+            item.setOnClickListener { pager.go(i) }
+            navIcons.add(ic)
+            navLabels.add(tv)
+            bar.addView(item, lp(0, WRAP, 1f))
+        }
+        return bar
+    }
+
+    private fun setNav(i: Int) {
+        if (navIcons.isEmpty() || navSel == i) return
+        navSel = i
+        for (k in navIcons.indices) {
+            val c = if (k == i) ACCENT else GRAY
+            navIcons[k].update(navIcons[k].type, c)
+            navLabels[k].setTextColor(c)
+        }
+    }
+
+    // ---------- music: library ----------
+    private fun buildMusicPage(): View {
+        val p = LinearLayout(this)
+        p.orientation = LinearLayout.VERTICAL
+
+        val head = LinearLayout(this)
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setPadding(dp(20), dp(12), dp(8), dp(8))
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        val t = TextView(this)
+        t.text = "Music"
+        t.textSize = 30f
+        t.setTextColor(Color.WHITE)
+        t.setTypeface(null, Typeface.BOLD)
+        countView = TextView(this)
+        countView.textSize = 13f
+        countView.setTextColor(GRAY)
+        col.addView(t)
+        col.addView(countView)
+        head.addView(col, lp(0, WRAP, 1f))
+        val more = IconView(this, Ic.MORE, Color.WHITE)
+        more.setOnClickListener { showLibraryMenu() }
+        head.addView(more, lp(dp(44), dp(44)))
+        p.addView(head)
+
+        val host = FrameLayout(this)
+        list = ListView(this)
+        list.divider = null
+        list.dividerHeight = 0
+        list.setSelector(android.R.color.transparent)
+        adapter = SongAdapter()
+        list.adapter = adapter
+        list.setOnItemClickListener { _, _, pos, _ ->
+            ensureService()
+            Player.playAt(this, pos)
+        }
+        list.setOnItemLongClickListener { _, _, pos, _ ->
+            val s = Player.songs.getOrNull(pos)
+            if (s != null) showOptions(s)
+            true
+        }
+        host.addView(list, FrameLayout.LayoutParams(MATCH, MATCH))
+        emptyText = TextView(this)
+        emptyText.text = "No songs found"
+        emptyText.setTextColor(GRAY)
+        emptyText.textSize = 16f
+        host.addView(emptyText, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        p.addView(host, lp(MATCH, 0, 1f))
+
+        mini = buildMini()
+        p.addView(mini, lp(MATCH, WRAP).apply { setMargins(dp(12), dp(4), dp(12), dp(8)) })
+        return p
+    }
+
+    private fun buildMini(): View {
+        val m = LinearLayout(this)
+        m.gravity = Gravity.CENTER_VERTICAL
+        m.setPadding(dp(10), dp(8), dp(6), dp(8))
+        m.background = grad(0xFF1F2D47.toInt(), 0xFF2A2250.toInt(), dp(20).toFloat())
+        m.elevation = dp(6).toFloat()
+        miniArt = ArtBox(this, dp(12), dp(20))
+        m.addView(miniArt, lp(dp(46), dp(46)))
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        miniTitle = TextView(this)
+        miniTitle.setTextColor(Color.WHITE)
+        miniTitle.textSize = 15f
+        miniTitle.setTypeface(null, Typeface.BOLD)
+        miniTitle.maxLines = 1
+        miniTitle.ellipsize = TextUtils.TruncateAt.END
+        miniArtist = TextView(this)
+        miniArtist.setTextColor(GRAY)
+        miniArtist.textSize = 12f
+        miniArtist.maxLines = 1
+        miniArtist.ellipsize = TextUtils.TruncateAt.END
+        col.addView(miniTitle)
+        col.addView(miniArtist)
+        m.addView(col, lp(0, WRAP, 1f).apply { leftMargin = dp(12); rightMargin = dp(8) })
+        miniPlay = IconView(this, Ic.PLAY, Color.WHITE)
+        miniPlay.setOnClickListener { ensureService(); Player.toggle(this) }
+        m.addView(miniPlay, lp(dp(46), dp(46)))
+        val nx = IconView(this, Ic.NEXT, Color.WHITE)
+        nx.setOnClickListener { ensureService(); Player.next(this) }
+        m.addView(nx, lp(dp(42), dp(42)))
+        m.setOnClickListener { openFull() }
+        m.visibility = View.GONE
+        return m
+    }
+
+    private inner class Row(c: Context) : LinearLayout(c) {
+        val art = ArtBox(c, dp(14), dp(22))
+        val t1 = TextView(c)
+        val t2 = TextView(c)
+        var song: Song? = null
+
+        init {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(7), dp(6), dp(7))
+            addView(art, LinearLayout.LayoutParams(dp(54), dp(54)))
+            val col = LinearLayout(c)
+            col.orientation = LinearLayout.VERTICAL
+            t1.textSize = 16f
+            t1.maxLines = 1
+            t1.ellipsize = TextUtils.TruncateAt.END
+            t2.textSize = 13f
+            t2.setTextColor(GRAY)
+            t2.maxLines = 1
+            t2.ellipsize = TextUtils.TruncateAt.END
+            col.addView(t1)
+            col.addView(t2)
+            addView(col, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(14); rightMargin = dp(6) })
+            val more = IconView(c, Ic.MORE, GRAY)
+            more.setOnClickListener { val s = song; if (s != null) showOptions(s) }
+            addView(more, LinearLayout.LayoutParams(dp(40), dp(40)))
+        }
+
+        fun bind(s: Song) {
+            song = s
+            t1.text = s.title
+            t2.text = s.artist
+            val cur = s.id == Player.currentId
+            t1.setTextColor(if (cur) ACCENT else Color.WHITE)
+            setBackgroundColor(if (cur) 0x1400E5FF else Color.TRANSPARENT)
+            art.show(null)
+            Art.load(context, s, dp(108)) { b -> if (song?.id == s.id) art.show(b) }
+        }
+    }
+
+    private inner class SongAdapter : BaseAdapter() {
+        override fun getCount(): Int = Player.songs.size
+        override fun getItem(p: Int): Any = Player.songs[p]
+        override fun getItemId(p: Int): Long = Player.songs[p].id
+        override fun getView(pos: Int, cv: View?, parent: ViewGroup?): View {
+            val row = (cv as? Row) ?: Row(this@MainActivity)
+            row.bind(Player.songs[pos])
+            return row
+        }
+    }
+
+    // ---------- music: full player ----------
+    private fun cell(v: View, size: Int): FrameLayout {
+        val c = FrameLayout(this)
+        c.addView(v, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+        return c
+    }
+
+    private fun buildFullPlayer(): View {
+        val f = LinearLayout(this)
+        f.orientation = LinearLayout.VERTICAL
+        f.background = grad(0xFF22164F.toInt(), 0xFF0A0F18.toInt(), 0f, GradientDrawable.Orientation.TOP_BOTTOM)
+        f.setPadding(dp(24), dp(40), dp(24), dp(20))
+        f.isClickable = true
+
+        val top = LinearLayout(this)
+        top.gravity = Gravity.CENTER_VERTICAL
+        val down = IconView(this, Ic.DOWN, Color.WHITE)
+        down.setOnClickListener { closeFull() }
+        top.addView(down, lp(dp(44), dp(44)))
+        val now = TextView(this)
+        now.text = "NOW PLAYING"
+        now.textSize = 12f
+        now.setTextColor(GRAY)
+        now.gravity = Gravity.CENTER
+        now.letterSpacing = 0.15f
+        top.addView(now, lp(0, WRAP, 1f))
+        val more = IconView(this, Ic.MORE, Color.WHITE)
+        more.setOnClickListener { val s = Player.current; if (s != null) showOptions(s) }
+        top.addView(more, lp(dp(44), dp(44)))
+        f.addView(top)
+
+        f.addView(View(this), lp(MATCH, 0, 1f))
+        val side = minOf(resources.displayMetrics.widthPixels - dp(48), dp(320))
+        bigArt = ArtBox(this, dp(32), dp(96))
+        bigArt.elevation = dp(18).toFloat()
+        f.addView(bigArt, lp(side, side).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        f.addView(View(this), lp(MATCH, 0, 1f))
+
+        fullTitle = TextView(this)
+        fullTitle.textSize = 24f
+        fullTitle.setTextColor(Color.WHITE)
+        fullTitle.setTypeface(null, Typeface.BOLD)
+        fullTitle.maxLines = 1
+        fullTitle.ellipsize = TextUtils.TruncateAt.END
+        fullArtist = TextView(this)
+        fullArtist.textSize = 16f
+        fullArtist.setTextColor(GRAY)
+        fullArtist.maxLines = 1
+        fullArtist.ellipsize = TextUtils.TruncateAt.END
+        f.addView(fullTitle, lp(MATCH, WRAP))
+        f.addView(fullArtist, lp(MATCH, WRAP))
+
+        seekFull = TouchSeek(this)
+        tint(seekFull)
+        seekFull.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+                if (fromUser) curTime.text = fmt(v)
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) { dragging = true }
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                dragging = false
+                Player.seekTo(seekFull.progress)
+            }
+        })
+        f.addView(seekFull, lp(MATCH, WRAP).apply { topMargin = dp(14) })
+
+        val times = LinearLayout(this)
+        curTime = TextView(this)
+        curTime.setTextColor(GRAY)
+        curTime.textSize = 12f
+        curTime.text = "0:00"
+        totTime = TextView(this)
+        totTime.setTextColor(GRAY)
+        totTime.textSize = 12f
+        totTime.gravity = Gravity.END
+        totTime.text = "0:00"
+        times.addView(curTime, lp(0, WRAP, 1f))
+        times.addView(totTime, lp(0, WRAP, 1f))
+        times.setPadding(dp(4), 0, dp(4), 0)
+        f.addView(times, lp(MATCH, WRAP))
+
+        val controls = LinearLayout(this)
+        controls.gravity = Gravity.CENTER_VERTICAL
+        shuffleBtn = IconView(this, Ic.SHUFFLE, GRAY)
+        shuffleBtn.setOnClickListener { Player.shuffle = !Player.shuffle; refreshMusic() }
+        val prev = IconView(this, Ic.PREV, Color.WHITE)
+        prev.setOnClickListener { ensureService(); Player.prev(this) }
+        val circle = FrameLayout(this)
+        val gd = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(ACCENT, ACCENT2))
+        gd.shape = GradientDrawable.OVAL
+        circle.background = gd
+        circle.elevation = dp(8).toFloat()
+        fullPlay = IconView(this, Ic.PLAY, Color.WHITE)
+        circle.addView(fullPlay, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+        circle.setOnClickListener { ensureService(); Player.toggle(this) }
+        val next = IconView(this, Ic.NEXT, Color.WHITE)
+        next.setOnClickListener { ensureService(); Player.next(this) }
+        repeatBtn = IconView(this, Ic.REPEAT, GRAY)
+        repeatBtn.setOnClickListener { Player.repeat = (Player.repeat + 1) % 3; refreshMusic() }
+        controls.addView(cell(shuffleBtn, dp(48)), lp(0, dp(80), 1f))
+        controls.addView(cell(prev, dp(56)), lp(0, dp(80), 1f))
+        controls.addView(cell(circle, dp(72)), lp(0, dp(80), 1f))
+        controls.addView(cell(next, dp(56)), lp(0, dp(80), 1f))
+        controls.addView(cell(repeatBtn, dp(48)), lp(0, dp(80), 1f))
+        f.addView(controls, lp(MATCH, WRAP).apply { topMargin = dp(8) })
+        return f
+    }
+
+    private fun openFull() {
+        if (Player.current == null) return
+        full.animate().cancel()
+        full.visibility = View.VISIBLE
+        full.translationY = frame.height.toFloat()
+        full.animate().translationY(0f).setDuration(260).start()
+        updateProgress()
+    }
+
+    private fun closeFull() {
+        full.animate().translationY(frame.height.toFloat()).setDuration(220)
+            .withEndAction { full.visibility = View.GONE }.start()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        when {
+            full.visibility == View.VISIBLE -> closeFull()
+            pager.page == 1 -> pager.go(0)
+            else -> super.onBackPressed()
+        }
+    }
+
+    private fun updateProgress() {
+        if (!ready || dragging || full.visibility != View.VISIBLE) return
+        val d = Player.duration
+        val pos = Player.position
+        seekFull.max = if (d > 0) d else 1
+        seekFull.progress = pos
+        curTime.text = fmt(pos)
+        totTime.text = fmt(d)
+    }
+
+    private fun refreshMusic() {
+        val c = Player.current
+        val playing = Player.isPlaying
+        if (c == null) {
+            mini.visibility = View.GONE
+            shownId = -1L
+        } else {
+            mini.visibility = View.VISIBLE
+            miniTitle.text = c.title
+            miniArtist.text = c.artist
+            fullTitle.text = c.title
+            fullArtist.text = c.artist
+            val ic = if (playing) Ic.PAUSE else Ic.PLAY
+            miniPlay.update(ic, Color.WHITE)
+            fullPlay.update(ic, Color.WHITE)
+            if (shownId != c.id) {
+                shownId = c.id
+                miniArt.show(null)
+                bigArt.show(null)
+                Art.load(this, c, dp(110)) { b -> if (shownId == c.id) miniArt.show(b) }
+                Art.load(this, c, dp(700)) { b -> if (shownId == c.id) bigArt.show(b) }
+            }
+        }
+        shuffleBtn.update(Ic.SHUFFLE, if (Player.shuffle) ACCENT else GRAY)
+        repeatBtn.update(if (Player.repeat == 2) Ic.REPEAT1 else Ic.REPEAT,
+            if (Player.repeat == 0) GRAY else ACCENT)
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun refreshList() {
+        countView.text = Player.songs.size.toString() + " songs"
+        emptyText.visibility = if (Player.songs.isEmpty()) View.VISIBLE else View.GONE
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun loadSongs() {
+        Player.load(this)
+        refreshList()
+        refreshMusic()
+    }
+
+    private fun afterListChange() {
+        if (Player.currentId == -1L && full.visibility == View.VISIBLE) closeFull()
+        refreshList()
+        refreshMusic()
+    }
+
+    // ---------- remove / delete ----------
+    private fun showLibraryMenu() {
+        val items = arrayOf("Show hidden songs (" + Player.hiddenCount + ")", "Refresh list")
+        AlertDialog.Builder(this).setItems(items) { _, i ->
+            if (i == 0) Player.unhideAll(this) else Player.load(this)
+            refreshList()
+            refreshMusic()
+        }.show()
+    }
+
+    private fun showOptions(s: Song) {
+        val items = arrayOf("Remove from app (file stays on phone)", "Delete permanently from phone")
+        AlertDialog.Builder(this).setTitle(s.title).setItems(items) { _, i ->
+            if (i == 0) {
+                Player.hide(this, s.id)
+                afterListChange()
+                Toast.makeText(this, "Removed from app", Toast.LENGTH_SHORT).show()
+            } else {
+                confirmDelete(s)
+            }
+        }.show()
+    }
+
+    private fun confirmDelete(s: Song) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete permanently?")
+            .setMessage("\"" + s.title + "\" will be erased from your phone. This cannot be undone.")
+            .setPositiveButton("Delete") { _, _ ->
+                pendingDelete = s
+                if (Player.deleteSong(this, s, REQ_DELETE)) {
+                    pendingDelete = null
+                    afterListChange()
+                    Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        if (req == REQ_DELETE) {
+            val s = pendingDelete
+            pendingDelete = null
+            if (s != null && res == RESULT_OK) {
+                Player.finishDelete(this, s)
+                afterListChange()
+                Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // ---------- volume + equalizer ----------
+    private fun buildVolumeRoot(): View {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(BG)
-        root.setPadding(dp(16), dp(36), dp(16), dp(16))
+        root.setPadding(dp(16), dp(12), dp(16), dp(8))
 
         val header = LinearLayout(this)
         header.gravity = Gravity.CENTER_VERTICAL
@@ -80,21 +615,9 @@ class MainActivity : Activity() {
         title.setTextColor(Color.WHITE)
         title.setTypeface(null, Typeface.BOLD)
         header.addView(title, lp(0, WRAP, 1f))
-        val gear = TextView(this)
-        gear.text = "⚙"
-        gear.textSize = 28f
-        gear.setTextColor(ACCENT)
+        val gear = IconView(this, Ic.GEAR, ACCENT)
         gear.setOnClickListener { showSettings() }
-        val music = TextView(this)
-        music.text = "♫"
-        music.textSize = 28f
-        music.setTextColor(ACCENT)
-        music.setPadding(0, 0, dp(16), 0)
-        music.setOnClickListener {
-            startActivity(android.content.Intent(this, MusicActivity::class.java))
-        }
-        header.addView(music)
-        header.addView(gear)
+        header.addView(gear, lp(dp(44), dp(44)))
         root.addView(header)
 
         val tabs = LinearLayout(this)
@@ -104,14 +627,14 @@ class MainActivity : Activity() {
         tabs.addView(tabEq, lp(0, WRAP, 1f))
         root.addView(tabs)
 
-        val frame = FrameLayout(this)
+        val fr = FrameLayout(this)
         volPage = buildVolumePage()
         eqPage = buildEqPage()
-        frame.addView(volPage)
-        frame.addView(eqPage)
-        root.addView(frame, lp(MATCH, 0, 1f))
-        setContentView(root)
+        fr.addView(volPage)
+        fr.addView(eqPage)
+        root.addView(fr, lp(MATCH, 0, 1f))
         showTab(0)
+        return root
     }
 
     private fun tab(label: String, onClick: () -> Unit): TextView {
@@ -127,8 +650,8 @@ class MainActivity : Activity() {
     private fun showTab(i: Int) {
         volPage.visibility = if (i == 0) View.VISIBLE else View.GONE
         eqPage.visibility = if (i == 1) View.VISIBLE else View.GONE
-        tabVol.setTextColor(if (i == 0) ACCENT else Color.GRAY)
-        tabEq.setTextColor(if (i == 1) ACCENT else Color.GRAY)
+        tabVol.setTextColor(if (i == 0) ACCENT else GRAY)
+        tabEq.setTextColor(if (i == 1) ACCENT else GRAY)
     }
 
     private fun pill(label: String, onClick: () -> Unit): TextView {
@@ -160,7 +683,7 @@ class MainActivity : Activity() {
         knob.onChange = { v -> applyLevel(v) }
         p.addView(knob, lp(dp(260), dp(260)).apply { topMargin = dp(16) })
 
-        seek = SeekBar(this)
+        seek = TouchSeek(this)
         seek.max = 1000
         tint(seek)
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -187,7 +710,7 @@ class MainActivity : Activity() {
 
         val warn = TextView(this)
         warn.text = "Loud sound can damage your hearing and speaker"
-        warn.setTextColor(Color.GRAY)
+        warn.setTextColor(GRAY)
         warn.textSize = 12f
         warn.gravity = Gravity.CENTER
         p.addView(warn, lp(MATCH, WRAP).apply { topMargin = dp(12) })
@@ -254,7 +777,7 @@ class MainActivity : Activity() {
             t.setTextColor(Color.LTGRAY)
             t.textSize = 13f
             p.addView(t, lp(MATCH, WRAP).apply { topMargin = dp(10) })
-            val s = SeekBar(this)
+            val s = TouchSeek(this)
             s.max = 200
             s.progress = 100
             tint(s)
@@ -385,29 +908,7 @@ class MainActivity : Activity() {
         refreshEqUi()
     }
 
-    private fun startBoost() {
-        if (android.os.Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
-        try {
-            startForegroundService(android.content.Intent(this, BoostService::class.java))
-        } catch (ex: Exception) {}
-    }
-
-    override fun onResume() {
-        super.onResume()
-        registerWatchers()
-        if (ready) {
-            level = prefs.getFloat("level", level)
-            syncFromSystem()
-            applyLevel(level)
-        }
-    }
-
-    private var watching = false
-
+    // ---------- realtime volume sync ----------
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
         if (key == "level") {
             val v = sp.getFloat("level", level)
@@ -415,8 +916,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private val volReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(c: Context?, i: android.content.Intent?) {
+    private val volReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
             if (!ready) return
             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -433,20 +934,11 @@ class MainActivity : Activity() {
         if (watching) return
         watching = true
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
-        val f = android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION")
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
+        val f = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(volReceiver, f, Context.RECEIVER_EXPORTED)
         } else {
             registerReceiver(volReceiver, f)
-        }
-    }
-
-    override fun onPause() {
-        super.onPause()
-        if (watching) {
-            watching = false
-            try { prefs.unregisterOnSharedPreferenceChangeListener(prefListener) } catch (ex: Exception) {}
-            try { unregisterReceiver(volReceiver) } catch (ex: Exception) {}
         }
     }
 
@@ -468,5 +960,29 @@ class MainActivity : Activity() {
         knob.subText = if (db > 0f) String.format("+%.1f dB", db) else "System"
         seek.progress = (level * 1000).toInt()
         save()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        registerWatchers()
+        Player.onChange = { runOnUiThread { refreshMusic() } }
+        handler.post(tick)
+        if (ready) {
+            level = prefs.getFloat("level", level)
+            syncFromSystem()
+            applyLevel(level)
+            refreshMusic()
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Player.onChange = null
+        handler.removeCallbacks(tick)
+        if (watching) {
+            watching = false
+            try { prefs.unregisterOnSharedPreferenceChangeListener(prefListener) } catch (ex: Exception) {}
+            try { unregisterReceiver(volReceiver) } catch (ex: Exception) {}
+        }
     }
 }
