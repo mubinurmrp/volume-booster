@@ -48,6 +48,12 @@ object Player {
     var shuffle = false
     var repeat = 0
     var onChange: (() -> Unit)? = null
+    var onState: (() -> Unit)? = null
+
+    private fun notifyChange() {
+        onChange?.invoke()
+        onState?.invoke()
+    }
     private var mp: MediaPlayer? = null
 
     val index: Int get() = songs.indexOfFirst { it.id == currentId }
@@ -159,7 +165,7 @@ object Player {
         } catch (e: Exception) {
             mp = null
         }
-        onChange?.invoke()
+        notifyChange()
     }
 
     private fun onEnd(app: Context) {
@@ -169,7 +175,7 @@ object Player {
             shuffle && songs.size > 1 -> next(app)
             i >= 0 && i < songs.size - 1 -> playAt(app, i + 1)
             repeat == 1 -> playAt(app, 0)
-            else -> onChange?.invoke()
+            else -> notifyChange()
         }
     }
 
@@ -180,7 +186,7 @@ object Player {
             return
         }
         try { if (m.isPlaying) m.pause() else m.start() } catch (e: Exception) {}
-        onChange?.invoke()
+        notifyChange()
     }
 
     fun next(ctx: Context) {
@@ -205,6 +211,6 @@ object Player {
     fun stop() {
         try { mp?.release() } catch (e: Exception) {}
         mp = null
-        onChange?.invoke()
+        notifyChange()
     }
 }

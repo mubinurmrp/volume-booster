@@ -1,11 +1,13 @@
 package com.mubin.volumebooster
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioManager
@@ -19,6 +21,9 @@ class BoostService : Service() {
         const val A_UP = "com.mubin.volumebooster.UP"
         const val A_DOWN = "com.mubin.volumebooster.DOWN"
         const val A_STOP = "com.mubin.volumebooster.STOP"
+        const val A_PLAY = "com.mubin.volumebooster.PLAY"
+        const val A_NEXT = "com.mubin.volumebooster.NEXT"
+        const val A_PREV = "com.mubin.volumebooster.PREV"
     }
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -28,8 +33,14 @@ class BoostService : Service() {
         AudioEngine.init()
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CH, "Booster", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CH, "Music and booster", NotificationManager.IMPORTANCE_LOW)
         )
+        Player.onState = { refreshNotification() }
+    }
+
+    override fun onDestroy() {
+        Player.onState = null
+        super.onDestroy()
     }
 
     private fun action(code: Int, act: String, label: String, icon: Int): Notification.Action {
@@ -38,6 +49,44 @@ class BoostService : Service() {
             this, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Action.Builder(Icon.createWithResource(this, icon), label, pi).build()
+    }
+
+    private fun ensureLibrary() {
+        if (Player.songs.isNotEmpty()) return
+        val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) Player.load(this)
+    }
+
+    private fun buildNotification(): Notification {
+        val c = Player.current
+        val playing = Player.isPlaying
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val playIcon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        return Notification.Builder(this, CH)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(c?.title ?: "Music Player By Mubin")
+            .setContentText(c?.artist ?: "Booster is running in background")
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(action(1, A_PREV, "Previous", android.R.drawable.ic_media_previous))
+            .addAction(action(2, A_PLAY, if (playing) "Pause" else "Play", playIcon))
+            .addAction(action(3, A_NEXT, "Next", android.R.drawable.ic_media_next))
+            .addAction(action(4, A_DOWN, "Vol -", R.drawable.ic_vol_down))
+            .addAction(action(5, A_UP, "Vol +", R.drawable.ic_vol_up))
+            .setStyle(Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2))
+            .build()
+    }
+
+    private fun refreshNotification() {
+        try {
+            getSystemService(NotificationManager::class.java).notify(1, buildNotification())
+        } catch (ex: Exception) {}
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -56,6 +105,12 @@ class BoostService : Service() {
             return START_NOT_STICKY
         }
 
+        when (act) {
+            A_PLAY -> { ensureLibrary(); Player.toggle(this) }
+            A_NEXT -> { ensureLibrary(); Player.next(this) }
+            A_PREV -> { ensureLibrary(); Player.prev(this) }
+        }
+
         try {
             val amS = getSystemService(AUDIO_SERVICE) as AudioManager
             val maxS = amS.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -63,6 +118,7 @@ class BoostService : Service() {
             if (curS < maxS) level = curS.toFloat() / maxS * 0.5f
             else if (level < 0.5f) level = 0.5f
         } catch (ex: Exception) {}
+
         var changed = false
         if (act == A_UP) { level += 0.05f; changed = true }
         if (act == A_DOWN) { level -= 0.05f; changed = true }
@@ -81,21 +137,7 @@ class BoostService : Service() {
             } catch (ex: Exception) {}
         }
 
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val n = Notification.Builder(this, CH)
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
-            .setContentTitle("Mubin Booster")
-            .setContentText("Booster is running in background")
-            .setContentIntent(open)
-            .setOngoing(true)
-            .addAction(action(1, A_DOWN, "Vol -", android.R.drawable.ic_media_previous))
-            .addAction(action(2, A_UP, "Vol +", android.R.drawable.ic_media_next))
-            .addAction(action(3, A_STOP, "Off", android.R.drawable.ic_menu_close_clear_cancel))
-            .build()
-
+        val n = buildNotification()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
