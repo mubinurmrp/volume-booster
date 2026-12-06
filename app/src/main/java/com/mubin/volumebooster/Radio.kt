@@ -16,29 +16,42 @@ object Radio {
         "https://de2.api.radio-browser.info"
     )
 
-    fun search(name: String, country: String, cb: (List<Song>, String?) -> Unit) {
+    fun search(name: String, languages: List<String>, cb: (List<Song>, String?) -> Unit) {
         pool.execute {
-            var err: String? = "failed"
-            var result: List<Song> = emptyList()
-            for (h in hosts) {
-                try {
-                    var u = h + "/json/stations/search?limit=60&hidebroken=true&order=clickcount&reverse=true"
-                    if (name.isNotEmpty()) u += "&name=" + URLEncoder.encode(name, "UTF-8")
-                    if (country.isNotEmpty()) u += "&countrycode=" + URLEncoder.encode(country, "UTF-8")
-                    val c = URL(u).openConnection() as HttpURLConnection
-                    c.connectTimeout = 8000
-                    c.readTimeout = 12000
-                    c.setRequestProperty("User-Agent", "MubinMusicPlayer/1.0")
-                    val text = c.inputStream.bufferedReader().use { it.readText() }
-                    c.disconnect()
-                    result = parse(text)
-                    err = null
-                    break
-                } catch (e: Exception) {
+            val merged = ArrayList<Song>()
+            val seen = HashSet<Long>()
+            var okAny = false
+            val langs = if (languages.isEmpty()) listOf("") else languages
+            for (lang in langs) {
+                val part = fetch(name, lang)
+                if (part != null) {
+                    okAny = true
+                    for (s in part) {
+                        if (seen.add(s.id)) merged.add(s)
+                    }
                 }
             }
-            cb(result, err)
+            cb(merged, if (okAny) null else "failed")
         }
+    }
+
+    private fun fetch(name: String, lang: String): List<Song>? {
+        for (h in hosts) {
+            try {
+                var u = h + "/json/stations/search?limit=60&hidebroken=true&order=clickcount&reverse=true"
+                if (name.isNotEmpty()) u += "&name=" + URLEncoder.encode(name, "UTF-8")
+                if (lang.isNotEmpty()) u += "&language=" + URLEncoder.encode(lang, "UTF-8")
+                val c = URL(u).openConnection() as HttpURLConnection
+                c.connectTimeout = 8000
+                c.readTimeout = 12000
+                c.setRequestProperty("User-Agent", "MubinMusicPlayer/1.0")
+                val text = c.inputStream.bufferedReader().use { it.readText() }
+                c.disconnect()
+                return parse(text)
+            } catch (e: Exception) {
+            }
+        }
+        return null
     }
 
     private fun parse(text: String): List<Song> {

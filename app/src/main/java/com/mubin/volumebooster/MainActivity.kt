@@ -96,6 +96,20 @@ class MainActivity : Activity() {
     private lateinit var tabSongs: TextView
     private lateinit var tabRadio: TextView
     private var radioLoaded = false
+    private lateinit var tabLists: TextView
+    private lateinit var plHost: View
+    private lateinit var plAdapter: PlAdapter
+    private lateinit var searchInput: EditText
+    private lateinit var plBanner: TextView
+    private var shown: List<Song> = emptyList()
+    private var viewPlaylist: String? = null
+    private var radioLang = 0
+    private var radioReq = 0
+    private val langChips = ArrayList<TextView>()
+    private val langNames = arrayOf("Bangla", "English", "Hindi", "★ Favorites")
+    private val langKeys: Array<List<String>> = arrayOf(
+        listOf("bengali", "bangla"), listOf("english"), listOf("hindi"), emptyList()
+    )
 
     private fun dp(x: Int): Int = (x * resources.displayMetrics.density).toInt()
     private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
@@ -121,6 +135,10 @@ class MainActivity : Activity() {
         maxDb = prefs.getFloat("maxDb", 9f)
         window.statusBarColor = BG1
         window.navigationBarColor = BG2
+        window.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
         buildUi()
         restoreState()
         ready = true
@@ -254,8 +272,21 @@ class MainActivity : Activity() {
         p.addView(head)
         p.addView(buildSourceTabs())
 
+        val sbox = LinearLayout(this)
+        sbox.orientation = LinearLayout.VERTICAL
+        songsHost = sbox
+        sbox.addView(buildSearchBar())
+        plBanner = TextView(this)
+        plBanner.setTextColor(ACCENT)
+        plBanner.textSize = 13f
+        plBanner.setPadding(dp(20), dp(2), dp(20), dp(6))
+        plBanner.visibility = View.GONE
+        plBanner.setOnClickListener {
+            viewPlaylist = null
+            applyFilter()
+        }
+        sbox.addView(plBanner)
         val host = FrameLayout(this)
-        songsHost = host
         list = ListView(this)
         list.divider = null
         list.dividerHeight = 0
@@ -264,10 +295,10 @@ class MainActivity : Activity() {
         list.adapter = adapter
         list.setOnItemClickListener { _, _, pos, _ ->
             ensureService()
-            Player.playLocal(this, pos)
+            Player.playLocalFrom(this, shown, pos)
         }
         list.setOnItemLongClickListener { _, _, pos, _ ->
-            val s = Player.songs.getOrNull(pos)
+            val s = shown.getOrNull(pos)
             if (s != null) showOptions(s)
             true
         }
@@ -277,9 +308,12 @@ class MainActivity : Activity() {
         emptyText.setTextColor(GRAY)
         emptyText.textSize = 16f
         host.addView(emptyText, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
-        p.addView(host, lp(MATCH, 0, 1f))
+        sbox.addView(host, lp(MATCH, 0, 1f))
+        p.addView(sbox, lp(MATCH, 0, 1f))
         radioHost = buildRadioPage()
         p.addView(radioHost, lp(MATCH, 0, 1f))
+        plHost = buildPlaylistsPage()
+        p.addView(plHost, lp(MATCH, 0, 1f))
         showSource(0)
 
         mini = buildMini()
@@ -327,6 +361,7 @@ class MainActivity : Activity() {
         val t1 = TextView(c)
         val t2 = TextView(c)
         var song: Song? = null
+        val more = IconView(c, Ic.MORE, GRAY)
 
         init {
             orientation = LinearLayout.HORIZONTAL
@@ -345,13 +380,18 @@ class MainActivity : Activity() {
             col.addView(t1)
             col.addView(t2)
             addView(col, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(14); rightMargin = dp(6) })
-            val more = IconView(c, Ic.MORE, GRAY)
             more.setOnClickListener { val s = song; if (s != null) showOptions(s) }
             addView(more, LinearLayout.LayoutParams(dp(40), dp(40)))
         }
 
         fun bind(s: Song) {
             song = s
+            if (s.id < 0) {
+                val fav = Favs.isFav(context, s.id)
+                more.update(if (fav) Ic.STAR_FILLED else Ic.STAR, if (fav) 0xFFFFC107.toInt() else GRAY)
+            } else {
+                more.update(Ic.MORE, GRAY)
+            }
             t1.text = s.title
             t2.text = s.artist
             val cur = s.id == Player.currentId
@@ -363,12 +403,12 @@ class MainActivity : Activity() {
     }
 
     private inner class SongAdapter : BaseAdapter() {
-        override fun getCount(): Int = Player.songs.size
-        override fun getItem(p: Int): Any = Player.songs[p]
-        override fun getItemId(p: Int): Long = Player.songs[p].id
+        override fun getCount(): Int = shown.size
+        override fun getItem(p: Int): Any = shown[p]
+        override fun getItemId(p: Int): Long = shown[p].id
         override fun getView(pos: Int, cv: View?, parent: ViewGroup?): View {
             val row = (cv as? Row) ?: Row(this@MainActivity)
-            row.bind(Player.songs[pos])
+            row.bind(shown[pos])
             return row
         }
     }
@@ -545,9 +585,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshList() {
-        countView.text = Player.songs.size.toString() + " songs"
-        emptyText.visibility = if (Player.songs.isEmpty()) View.VISIBLE else View.GONE
-        adapter.notifyDataSetChanged()
+        applyFilter()
     }
 
     private fun loadSongs() {
@@ -562,7 +600,7 @@ class MainActivity : Activity() {
         refreshMusic()
     }
 
-    // ---------- radio ----------
+    // ---------- radio, playlists, search ----------
     private fun chip(label: String, onClick: () -> Unit): TextView {
         val t = TextView(this)
         t.text = label
@@ -582,20 +620,67 @@ class MainActivity : Activity() {
         row.setPadding(dp(16), dp(4), dp(16), dp(8))
         tabSongs = chip("Songs") { showSource(0) }
         tabRadio = chip("Radio") { showSource(1) }
+        tabLists = chip("Playlists") { showSource(2) }
         row.addView(tabSongs, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
-        row.addView(tabRadio, lp(WRAP, WRAP))
+        row.addView(tabRadio, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+        row.addView(tabLists, lp(WRAP, WRAP))
         return row
     }
 
     private fun showSource(i: Int) {
         songsHost.visibility = if (i == 0) View.VISIBLE else View.GONE
         radioHost.visibility = if (i == 1) View.VISIBLE else View.GONE
+        plHost.visibility = if (i == 2) View.VISIBLE else View.GONE
         styleChip(tabSongs, i == 0)
         styleChip(tabRadio, i == 1)
+        styleChip(tabLists, i == 2)
         if (i == 1 && !radioLoaded) {
             radioLoaded = true
-            searchRadio("", "BD")
+            selectLang(0)
         }
+        if (i == 2) refreshPlaylists()
+    }
+
+    private fun buildSearchBar(): View {
+        val w = LinearLayout(this)
+        w.setPadding(dp(16), 0, dp(16), dp(6))
+        searchInput = EditText(this)
+        searchInput.hint = "Search songs"
+        searchInput.setHintTextColor(GRAY)
+        searchInput.setTextColor(Color.WHITE)
+        searchInput.textSize = 15f
+        searchInput.setSingleLine(true)
+        searchInput.background = grad(CARD, CARD, dp(22).toFloat())
+        searchInput.setPadding(dp(16), dp(10), dp(16), dp(10))
+        searchInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) { applyFilter() }
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+        })
+        w.addView(searchInput, lp(MATCH, WRAP))
+        return w
+    }
+
+    private fun applyFilter() {
+        val q = searchInput.text.toString().trim().lowercase()
+        val pl = viewPlaylist
+        var base: List<Song> = Player.songs
+        if (pl != null) {
+            val ids = Playlists.ids(this, pl)
+            base = ids.mapNotNull { id -> Player.songs.firstOrNull { it.id == id } }
+        }
+        shown = if (q.isEmpty()) base else base.filter {
+            it.title.lowercase().contains(q) || it.artist.lowercase().contains(q)
+        }
+        countView.text = (if (pl != null) pl + " · " else "") + shown.size.toString() + " songs"
+        emptyText.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+        if (pl != null) {
+            plBanner.visibility = View.VISIBLE
+            plBanner.text = "Playlist: " + pl + "   (tap to show all songs)"
+        } else {
+            plBanner.visibility = View.GONE
+        }
+        adapter.notifyDataSetChanged()
     }
 
     private fun buildRadioPage(): View {
@@ -615,29 +700,26 @@ class MainActivity : Activity() {
         radioInput.background = grad(CARD, CARD, dp(22).toFloat())
         radioInput.setPadding(dp(16), dp(10), dp(16), dp(10))
         radioInput.setOnEditorActionListener { _, _, _ ->
-            searchRadio(radioInput.text.toString(), "")
+            searchRadio()
             true
         }
         bar.addView(radioInput, lp(0, WRAP, 1f))
-        val go = chip("Go") { searchRadio(radioInput.text.toString(), "") }
+        val go = chip("Go") { searchRadio() }
         styleChip(go, true)
         bar.addView(go, lp(WRAP, WRAP).apply { leftMargin = dp(8) })
         p.addView(bar)
 
         val quick = LinearLayout(this)
         quick.setPadding(dp(16), 0, dp(16), dp(6))
-        val opts = listOf("Bangladesh" to "BD", "India" to "IN", "Pakistan" to "PK", "Top" to "")
-        for (o in opts) {
-            val c = chip(o.first) {
-                radioInput.setText("")
-                searchRadio("", o.second)
-            }
+        for (k in langNames.indices) {
+            val c = chip(langNames[k]) { selectLang(k) }
             c.textSize = 13f
             c.setPadding(dp(12), dp(6), dp(12), dp(6))
-            styleChip(c, false)
+            langChips.add(c)
             quick.addView(c, lp(WRAP, WRAP).apply { rightMargin = dp(6) })
         }
         p.addView(quick)
+        styleLangs()
 
         radioStatus = TextView(this)
         radioStatus.setTextColor(GRAY)
@@ -659,19 +741,45 @@ class MainActivity : Activity() {
         return p
     }
 
-    private fun searchRadio(query: String, country: String) {
+    private fun styleLangs() {
+        for (k in langChips.indices) styleChip(langChips[k], k == radioLang)
+    }
+
+    private fun selectLang(i: Int) {
+        radioLang = i
+        styleLangs()
+        searchRadio()
+    }
+
+    private fun searchRadio() {
+        radioReq++
+        if (radioLang == 3) {
+            showFavs()
+            return
+        }
+        val req = radioReq
         radioStatus.text = "Searching..."
-        Radio.search(query.trim(), country) { found, err ->
+        Radio.search(radioInput.text.toString().trim(), langKeys[radioLang]) { found, err ->
             runOnUiThread {
-                if (err != null) {
-                    radioStatus.text = "Could not load stations. Check your internet."
-                } else {
-                    Player.radio = found
-                    radioAdapter.notifyDataSetChanged()
-                    radioStatus.text = if (found.isEmpty()) "No stations found" else found.size.toString() + " stations"
+                if (req == radioReq) {
+                    if (err != null) {
+                        radioStatus.text = "Could not load stations. Check your internet."
+                    } else {
+                        Player.radio = found
+                        radioAdapter.notifyDataSetChanged()
+                        radioStatus.text = if (found.isEmpty()) "No stations found" else found.size.toString() + " stations"
+                    }
                 }
             }
         }
+    }
+
+    private fun showFavs() {
+        val q = radioInput.text.toString().trim().lowercase()
+        val f = Favs.load(this).filter { q.isEmpty() || it.title.lowercase().contains(q) }
+        Player.radio = f
+        radioAdapter.notifyDataSetChanged()
+        radioStatus.text = if (f.isEmpty()) "No favorites yet. Tap the star on a station." else f.size.toString() + " favorites"
     }
 
     private inner class StationAdapter : BaseAdapter() {
@@ -683,6 +791,121 @@ class MainActivity : Activity() {
             row.bind(Player.radio[pos])
             return row
         }
+    }
+
+    private fun buildPlaylistsPage(): View {
+        val p = LinearLayout(this)
+        p.orientation = LinearLayout.VERTICAL
+        val top = LinearLayout(this)
+        top.setPadding(dp(16), 0, dp(16), dp(8))
+        val add = chip("+ New playlist") {
+            askName("New playlist") { n ->
+                if (Playlists.create(this, n)) refreshPlaylists()
+                else Toast.makeText(this, "Name is empty or already exists", Toast.LENGTH_SHORT).show()
+            }
+        }
+        styleChip(add, true)
+        top.addView(add, lp(WRAP, WRAP))
+        p.addView(top)
+
+        val pl = ListView(this)
+        pl.divider = null
+        pl.dividerHeight = 0
+        pl.setSelector(android.R.color.transparent)
+        plAdapter = PlAdapter()
+        pl.adapter = plAdapter
+        pl.setOnItemClickListener { _, _, pos, _ ->
+            viewPlaylist = plAdapter.names[pos]
+            searchInput.setText("")
+            applyFilter()
+            showSource(0)
+        }
+        pl.setOnItemLongClickListener { _, _, pos, _ ->
+            confirmDeletePlaylist(plAdapter.names[pos])
+            true
+        }
+        p.addView(pl, lp(MATCH, 0, 1f))
+
+        val hint = TextView(this)
+        hint.text = "Tap a playlist to open it. Long-press to delete it."
+        hint.setTextColor(GRAY)
+        hint.textSize = 12f
+        hint.setPadding(dp(20), dp(6), dp(20), dp(10))
+        p.addView(hint)
+        return p
+    }
+
+    private fun refreshPlaylists() {
+        plAdapter.names = Playlists.names(this)
+        plAdapter.notifyDataSetChanged()
+    }
+
+    private inner class PlAdapter : BaseAdapter() {
+        var names: List<String> = emptyList()
+        override fun getCount(): Int = names.size
+        override fun getItem(p: Int): Any = names[p]
+        override fun getItemId(p: Int): Long = p.toLong()
+        override fun getView(pos: Int, cv: View?, parent: ViewGroup?): View {
+            val tv = (cv as? TextView) ?: TextView(this@MainActivity)
+            val n = names[pos]
+            tv.text = n + "  ·  " + Playlists.ids(this@MainActivity, n).size.toString() + " songs"
+            tv.textSize = 17f
+            tv.setTextColor(Color.WHITE)
+            tv.setPadding(dp(20), dp(16), dp(20), dp(16))
+            return tv
+        }
+    }
+
+    private fun confirmDeletePlaylist(name: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete playlist?")
+            .setMessage("\"" + name + "\" will be deleted. The songs stay on your phone.")
+            .setPositiveButton("Delete") { _, _ ->
+                Playlists.delete(this, name)
+                if (viewPlaylist == name) {
+                    viewPlaylist = null
+                    applyFilter()
+                }
+                refreshPlaylists()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun askName(title: String, cb: (String) -> Unit) {
+        val input = EditText(this)
+        input.setSingleLine(true)
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("OK") { _, _ -> cb(input.text.toString()) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showAddToPlaylist(s: Song) {
+        val names = Playlists.names(this)
+        val labels = ArrayList<String>(names)
+        labels.add("+ New playlist")
+        AlertDialog.Builder(this).setTitle("Add to playlist").setItems(labels.toTypedArray()) { _, i ->
+            if (i == names.size) {
+                askName("New playlist") { n ->
+                    if (Playlists.create(this, n)) {
+                        Playlists.add(this, n.trim(), s.id)
+                        Toast.makeText(this, "Added to " + n.trim(), Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, "Name is empty or already exists", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else {
+                val ok = Playlists.add(this, names[i], s.id)
+                Toast.makeText(
+                    this,
+                    if (ok) "Added to " + names[i] else "Already in " + names[i],
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }.show()
     }
 
     // ---------- remove / delete ----------
@@ -697,17 +920,38 @@ class MainActivity : Activity() {
 
     private fun showOptions(s: Song) {
         if (s.id < 0) {
-            Toast.makeText(this, "Live radio station", Toast.LENGTH_SHORT).show()
+            val now = Favs.toggle(this, s)
+            Toast.makeText(
+                this,
+                if (now) "Added to favorites" else "Removed from favorites",
+                Toast.LENGTH_SHORT
+            ).show()
+            if (::radioAdapter.isInitialized) {
+                if (radioLang == 3) showFavs() else radioAdapter.notifyDataSetChanged()
+            }
             return
         }
-        val items = arrayOf("Remove from app (file stays on phone)", "Delete permanently from phone")
-        AlertDialog.Builder(this).setTitle(s.title).setItems(items) { _, i ->
-            if (i == 0) {
-                Player.hide(this, s.id)
-                afterListChange()
-                Toast.makeText(this, "Removed from app", Toast.LENGTH_SHORT).show()
-            } else {
-                confirmDelete(s)
+        val items = ArrayList<String>()
+        items.add("Add to playlist")
+        val pl = viewPlaylist
+        if (pl != null) items.add("Remove from playlist")
+        items.add("Remove from app (file stays on phone)")
+        items.add("Delete permanently from phone")
+        AlertDialog.Builder(this).setTitle(s.title).setItems(items.toTypedArray()) { _, i ->
+            when (items[i]) {
+                "Add to playlist" -> showAddToPlaylist(s)
+                "Remove from playlist" -> {
+                    if (pl != null) {
+                        Playlists.remove(this, pl, s.id)
+                        applyFilter()
+                    }
+                }
+                "Delete permanently from phone" -> confirmDelete(s)
+                else -> {
+                    Player.hide(this, s.id)
+                    afterListChange()
+                    Toast.makeText(this, "Removed from app", Toast.LENGTH_SHORT).show()
+                }
             }
         }.show()
     }

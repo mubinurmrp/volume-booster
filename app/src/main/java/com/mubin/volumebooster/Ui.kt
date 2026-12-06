@@ -33,6 +33,8 @@ object Ic {
     const val EQ = 10
     const val GEAR = 11
     const val DOWN = 12
+    const val STAR = 13
+    const val STAR_FILLED = 14
 }
 
 fun grad(c1: Int, c2: Int, r: Float = 0f,
@@ -155,6 +157,18 @@ class IconView(ctx: Context, var type: Int, var color: Int = Color.WHITE) : View
                     val y2 = (12 + 10.5 * Math.sin(a)).toFloat()
                     c.drawLine(x1, y1, x2, y2, line)
                 }
+            }
+            Ic.STAR, Ic.STAR_FILLED -> {
+                val sp = Path()
+                for (k in 0 until 10) {
+                    val r = if (k % 2 == 0) 10f else 4.3f
+                    val a = Math.toRadians(-90.0 + k * 36.0)
+                    val x = (12 + r * Math.cos(a)).toFloat()
+                    val y = (12.8 + r * Math.sin(a)).toFloat()
+                    if (k == 0) sp.moveTo(x, y) else sp.lineTo(x, y)
+                }
+                sp.close()
+                if (type == Ic.STAR_FILLED) c.drawPath(sp, fill) else c.drawPath(sp, line)
             }
             Ic.DOWN -> {
                 p.moveTo(6f, 9f); p.lineTo(12f, 15f); p.lineTo(18f, 9f)

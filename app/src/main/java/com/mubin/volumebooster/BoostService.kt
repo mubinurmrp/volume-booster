@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -30,6 +31,8 @@ class BoostService : Service() {
     }
 
     private var session: MediaSession? = null
+    private var art: Bitmap? = null
+    private var artId = -2L
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -98,6 +101,10 @@ class BoostService : Service() {
             .putString(MediaMetadata.METADATA_KEY_TITLE, c?.title ?: "Music Player By Mubin")
             .putString(MediaMetadata.METADATA_KEY_ARTIST, c?.artist ?: "")
             .putLong(MediaMetadata.METADATA_KEY_DURATION, Player.duration.toLong())
+            .apply {
+                val a = art
+                if (a != null) putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, a)
+            }
             .build()
         s.setMetadata(md)
         val state = when {
@@ -119,6 +126,20 @@ class BoostService : Service() {
     }
 
     private fun buildNotification(): Notification {
+        val cur = Player.current
+        val curId = cur?.id ?: -1L
+        if (curId != artId) {
+            art = null
+            artId = curId
+            if (cur != null && curId >= 0) {
+                Art.load(this, cur, 512) { b ->
+                    if (artId == cur.id && b != null) {
+                        art = b
+                        refreshNotification()
+                    }
+                }
+            }
+        }
         updateSession()
         val c = Player.current
         val playing = Player.isPlaying
@@ -132,6 +153,7 @@ class BoostService : Service() {
             .setContentTitle(c?.title ?: "Music Player By Mubin")
             .setContentText(c?.artist ?: "Booster is running in background")
             .setContentIntent(open)
+            .setLargeIcon(art)
             .setOngoing(true)
             .setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_PUBLIC)

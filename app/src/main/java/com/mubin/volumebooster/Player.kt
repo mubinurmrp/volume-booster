@@ -51,6 +51,7 @@ object Art {
 
 object Player {
     var songs: List<Song> = emptyList()
+    var queue: List<Song> = emptyList()
     var radio: List<Song> = emptyList()
     var radioMode = false
     var streamSong: Song? = null
@@ -69,7 +70,8 @@ object Player {
     private var mp: MediaPlayer? = null
     private var exo: ExoPlayer? = null
 
-    private fun list(): List<Song> = if (radioMode) radio else songs
+    private fun list(): List<Song> =
+        if (radioMode) radio else if (queue.isEmpty()) songs else queue
 
     private fun exoPlaying(): Boolean {
         val e = exo ?: return false
@@ -126,6 +128,7 @@ object Player {
     private fun afterListChange(c: Context, id: Long) {
         if (id == currentId) { stop(); currentId = -1L }
         load(c)
+        queue = queue.filter { q -> songs.any { it.id == q.id } }
     }
 
     fun hide(c: Context, id: Long) {
@@ -171,6 +174,13 @@ object Player {
 
     fun playLocal(ctx: Context, i: Int) {
         radioMode = false
+        queue = emptyList()
+        playAt(ctx, i)
+    }
+
+    fun playLocalFrom(ctx: Context, l: List<Song>, i: Int) {
+        radioMode = false
+        queue = l
         playAt(ctx, i)
     }
 
@@ -258,11 +268,12 @@ object Player {
     }
 
     private fun onEnd(app: Context) {
+        val l = list()
         val i = index
         when {
             repeat == 2 -> playAt(app, i)
-            shuffle && songs.size > 1 -> next(app)
-            i >= 0 && i < songs.size - 1 -> playAt(app, i + 1)
+            shuffle && l.size > 1 -> next(app)
+            i >= 0 && i < l.size - 1 -> playAt(app, i + 1)
             repeat == 1 -> playAt(app, 0)
             else -> notifyChange()
         }
