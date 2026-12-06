@@ -16,6 +16,13 @@ import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
 import android.widget.Toast
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player as XPlayer
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.util.concurrent.Executors
 
 data class Song(val id: Long, val title: String, val artist: String, val uri: Uri)
@@ -60,18 +67,31 @@ object Player {
     }
 
     private var mp: MediaPlayer? = null
+    private var exo: ExoPlayer? = null
 
     private fun list(): List<Song> = if (radioMode) radio else songs
+
+    private fun exoPlaying(): Boolean {
+        val e = exo ?: return false
+        return try {
+            e.playWhenReady &&
+                e.playbackState != XPlayer.STATE_IDLE &&
+                e.playbackState != XPlayer.STATE_ENDED
+        } catch (ex: Exception) { false }
+    }
 
     val index: Int get() = list().indexOfFirst { it.id == currentId }
     val current: Song?
         get() = if (radioMode) streamSong else songs.firstOrNull { it.id == currentId }
     val isPlaying: Boolean
-        get() = try { mp?.isPlaying == true } catch (e: Exception) { false }
+        get() = if (radioMode) exoPlaying()
+        else try { mp?.isPlaying == true } catch (e: Exception) { false }
     val position: Int
-        get() = try { mp?.currentPosition ?: 0 } catch (e: Exception) { 0 }
+        get() = if (radioMode) 0
+        else try { mp?.currentPosition ?: 0 } catch (e: Exception) { 0 }
     val duration: Int
-        get() = try { mp?.duration ?: 0 } catch (e: Exception) { 0 }
+        get() = if (radioMode) 0
+        else try { mp?.duration ?: 0 } catch (e: Exception) { 0 }
 
     private fun prefs(c: Context) = c.getSharedPreferences("library", Context.MODE_PRIVATE)
     private fun hiddenIds(c: Context): Set<String> = prefs(c).getStringSet("hidden", emptySet()) ?: emptySet()
@@ -159,57 +179,81 @@ object Player {
         playAt(ctx, i)
     }
 
+    private fun releaseAll() {
+        try { mp?.release() } catch (e: Exception) {}
+        mp = null
+        try { exo?.release() } catch (e: Exception) {}
+        exo = null
+    }
+
     fun playAt(ctx: Context, i: Int) {
         val l = list()
         if (l.isEmpty()) return
         val idx = ((i % l.size) + l.size) % l.size
         val s = l[idx]
         val app = ctx.applicationContext
-        try {
-            try { mp?.release() } catch (e: Exception) {}
-            mp = null
-            val m = MediaPlayer()
-            m.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+        releaseAll()
+        currentId = s.id
+        if (radioMode) {
+            streamSong = s
+            try {
+                val factory = DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setUserAgent("MubinMusicPlayer/1.0")
+                    .setConnectTimeoutMs(10000)
+                    .setReadTimeoutMs(15000)
+                val e = ExoPlayer.Builder(app)
+                    .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
                     .build()
-            )
-            m.setWakeMode(app, PowerManager.PARTIAL_WAKE_LOCK)
-            m.setDataSource(app, s.uri)
-            if (radioMode) {
-                streamSong = s
-                m.setOnPreparedListener { p ->
-                    try { p.start() } catch (e: Exception) {}
-                    notifyChange()
-                }
-                m.setOnErrorListener { _, _, _ -> streamFailed(app); true }
-                m.setOnCompletionListener { streamFailed(app) }
-                mp = m
-                currentId = s.id
-                m.prepareAsync()
-            } else {
+                e.setAudioAttributes(
+                    androidx.media3.common.AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .build(),
+                    false
+                )
+                e.setWakeMode(C.WAKE_MODE_NETWORK)
+                e.addListener(object : XPlayer.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        notifyChange()
+                    }
+                    override fun onPlayerError(error: PlaybackException) {
+                        streamFailed(app, error.errorCodeName)
+                    }
+                })
+                e.setMediaItem(MediaItem.fromUri(s.uri))
+                e.prepare()
+                e.playWhenReady = true
+                exo = e
+            } catch (ex: Exception) {
+                streamFailed(app, ex.javaClass.simpleName)
+            }
+        } else {
+            try {
+                val m = MediaPlayer()
+                m.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                m.setWakeMode(app, PowerManager.PARTIAL_WAKE_LOCK)
+                m.setDataSource(app, s.uri)
                 m.setOnCompletionListener { onEnd(app) }
                 m.prepare()
                 m.start()
                 mp = m
-                currentId = s.id
-            }
-        } catch (e: Exception) {
-            mp = null
-            if (radioMode) {
-                streamSong = s
-                currentId = s.id
-                Toast.makeText(app, "Station not available", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                mp = null
             }
         }
         notifyChange()
     }
 
-    private fun streamFailed(app: Context) {
-        try { mp?.release() } catch (e: Exception) {}
-        mp = null
-        Toast.makeText(app, "Station not available", Toast.LENGTH_SHORT).show()
+    private fun streamFailed(app: Context, why: String) {
+        try { exo?.release() } catch (e: Exception) {}
+        exo = null
+        Toast.makeText(app, "Station not available (" + why + ")", Toast.LENGTH_LONG).show()
         notifyChange()
     }
 
@@ -225,6 +269,16 @@ object Player {
     }
 
     fun toggle(ctx: Context) {
+        if (radioMode) {
+            val e = exo
+            if (e == null) {
+                if (list().isNotEmpty()) playAt(ctx, if (index < 0) 0 else index)
+                return
+            }
+            try { e.playWhenReady = !e.playWhenReady } catch (ex: Exception) {}
+            notifyChange()
+            return
+        }
         val m = mp
         if (m == null) {
             if (list().isNotEmpty()) playAt(ctx, if (index < 0) 0 else index)
@@ -256,8 +310,7 @@ object Player {
     }
 
     fun stop() {
-        try { mp?.release() } catch (e: Exception) {}
-        mp = null
+        releaseAll()
         notifyChange()
     }
 }
