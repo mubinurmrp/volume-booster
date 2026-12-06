@@ -26,6 +26,7 @@ object Art {
     private val ui = Handler(Looper.getMainLooper())
 
     fun load(ctx: Context, s: Song, px: Int, cb: (Bitmap?) -> Unit) {
+        if (s.id < 0) { cb(null); return }
         val key = s.id.toString() + "_" + px
         val hit = cache.get(key)
         if (hit != null) { cb(hit); return }
@@ -43,6 +44,9 @@ object Art {
 
 object Player {
     var songs: List<Song> = emptyList()
+    var radio: List<Song> = emptyList()
+    var radioMode = false
+    var streamSong: Song? = null
     var hiddenCount = 0
     var currentId = -1L
     var shuffle = false
@@ -54,10 +58,14 @@ object Player {
         onChange?.invoke()
         onState?.invoke()
     }
+
     private var mp: MediaPlayer? = null
 
-    val index: Int get() = songs.indexOfFirst { it.id == currentId }
-    val current: Song? get() = songs.firstOrNull { it.id == currentId }
+    private fun list(): List<Song> = if (radioMode) radio else songs
+
+    val index: Int get() = list().indexOfFirst { it.id == currentId }
+    val current: Song?
+        get() = if (radioMode) streamSong else songs.firstOrNull { it.id == currentId }
     val isPlaying: Boolean
         get() = try { mp?.isPlaying == true } catch (e: Exception) { false }
     val position: Int
@@ -141,13 +149,25 @@ object Player {
         afterListChange(c, s.id)
     }
 
+    fun playLocal(ctx: Context, i: Int) {
+        radioMode = false
+        playAt(ctx, i)
+    }
+
+    fun playStation(ctx: Context, i: Int) {
+        radioMode = true
+        playAt(ctx, i)
+    }
+
     fun playAt(ctx: Context, i: Int) {
-        if (songs.isEmpty()) return
-        val idx = ((i % songs.size) + songs.size) % songs.size
-        val s = songs[idx]
+        val l = list()
+        if (l.isEmpty()) return
+        val idx = ((i % l.size) + l.size) % l.size
+        val s = l[idx]
         val app = ctx.applicationContext
         try {
-            mp?.release()
+            try { mp?.release() } catch (e: Exception) {}
+            mp = null
             val m = MediaPlayer()
             m.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -157,14 +177,39 @@ object Player {
             )
             m.setWakeMode(app, PowerManager.PARTIAL_WAKE_LOCK)
             m.setDataSource(app, s.uri)
-            m.setOnCompletionListener { onEnd(app) }
-            m.prepare()
-            m.start()
-            mp = m
-            currentId = s.id
+            if (radioMode) {
+                streamSong = s
+                m.setOnPreparedListener { p ->
+                    try { p.start() } catch (e: Exception) {}
+                    notifyChange()
+                }
+                m.setOnErrorListener { _, _, _ -> streamFailed(app); true }
+                m.setOnCompletionListener { streamFailed(app) }
+                mp = m
+                currentId = s.id
+                m.prepareAsync()
+            } else {
+                m.setOnCompletionListener { onEnd(app) }
+                m.prepare()
+                m.start()
+                mp = m
+                currentId = s.id
+            }
         } catch (e: Exception) {
             mp = null
+            if (radioMode) {
+                streamSong = s
+                currentId = s.id
+                Toast.makeText(app, "Station not available", Toast.LENGTH_SHORT).show()
+            }
         }
+        notifyChange()
+    }
+
+    private fun streamFailed(app: Context) {
+        try { mp?.release() } catch (e: Exception) {}
+        mp = null
+        Toast.makeText(app, "Station not available", Toast.LENGTH_SHORT).show()
         notifyChange()
     }
 
@@ -182,7 +227,7 @@ object Player {
     fun toggle(ctx: Context) {
         val m = mp
         if (m == null) {
-            if (songs.isNotEmpty()) playAt(ctx, if (index < 0) 0 else index)
+            if (list().isNotEmpty()) playAt(ctx, if (index < 0) 0 else index)
             return
         }
         try { if (m.isPlaying) m.pause() else m.start() } catch (e: Exception) {}
@@ -190,21 +235,23 @@ object Player {
     }
 
     fun next(ctx: Context) {
-        if (songs.isEmpty()) return
+        val l = list()
+        if (l.isEmpty()) return
         val i = index
-        if (shuffle && songs.size > 1) {
+        if (shuffle && l.size > 1) {
             var r = i
-            while (r == i) r = (Math.random() * songs.size).toInt()
+            while (r == i) r = (Math.random() * l.size).toInt()
             playAt(ctx, r)
         } else playAt(ctx, i + 1)
     }
 
     fun prev(ctx: Context) {
-        if (position > 3000) { seekTo(0); return }
+        if (!radioMode && position > 3000) { seekTo(0); return }
         playAt(ctx, index - 1)
     }
 
     fun seekTo(ms: Int) {
+        if (radioMode) return
         try { mp?.seekTo(ms) } catch (e: Exception) {}
     }
 

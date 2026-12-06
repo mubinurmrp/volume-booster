@@ -88,6 +88,14 @@ class MainActivity : Activity() {
     private var dragging = false
     private var shownId = -1L
     private var pendingDelete: Song? = null
+    private lateinit var songsHost: View
+    private lateinit var radioHost: View
+    private lateinit var radioAdapter: StationAdapter
+    private lateinit var radioStatus: TextView
+    private lateinit var radioInput: EditText
+    private lateinit var tabSongs: TextView
+    private lateinit var tabRadio: TextView
+    private var radioLoaded = false
 
     private fun dp(x: Int): Int = (x * resources.displayMetrics.density).toInt()
     private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
@@ -244,8 +252,10 @@ class MainActivity : Activity() {
         more.setOnClickListener { showLibraryMenu() }
         head.addView(more, lp(dp(44), dp(44)))
         p.addView(head)
+        p.addView(buildSourceTabs())
 
         val host = FrameLayout(this)
+        songsHost = host
         list = ListView(this)
         list.divider = null
         list.dividerHeight = 0
@@ -254,7 +264,7 @@ class MainActivity : Activity() {
         list.adapter = adapter
         list.setOnItemClickListener { _, _, pos, _ ->
             ensureService()
-            Player.playAt(this, pos)
+            Player.playLocal(this, pos)
         }
         list.setOnItemLongClickListener { _, _, pos, _ ->
             val s = Player.songs.getOrNull(pos)
@@ -268,6 +278,9 @@ class MainActivity : Activity() {
         emptyText.textSize = 16f
         host.addView(emptyText, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
         p.addView(host, lp(MATCH, 0, 1f))
+        radioHost = buildRadioPage()
+        p.addView(radioHost, lp(MATCH, 0, 1f))
+        showSource(0)
 
         mini = buildMini()
         p.addView(mini, lp(MATCH, WRAP).apply { setMargins(dp(12), dp(4), dp(12), dp(8)) })
@@ -528,6 +541,7 @@ class MainActivity : Activity() {
         repeatBtn.update(if (Player.repeat == 2) Ic.REPEAT1 else Ic.REPEAT,
             if (Player.repeat == 0) GRAY else ACCENT)
         adapter.notifyDataSetChanged()
+        if (::radioAdapter.isInitialized) radioAdapter.notifyDataSetChanged()
     }
 
     private fun refreshList() {
@@ -548,6 +562,129 @@ class MainActivity : Activity() {
         refreshMusic()
     }
 
+    // ---------- radio ----------
+    private fun chip(label: String, onClick: () -> Unit): TextView {
+        val t = TextView(this)
+        t.text = label
+        t.textSize = 14f
+        t.setPadding(dp(18), dp(8), dp(18), dp(8))
+        t.setOnClickListener { onClick() }
+        return t
+    }
+
+    private fun styleChip(t: TextView, on: Boolean) {
+        t.setTextColor(if (on) Color.BLACK else Color.WHITE)
+        t.background = if (on) grad(ACCENT, ACCENT2, dp(20).toFloat()) else grad(CARD, CARD, dp(20).toFloat())
+    }
+
+    private fun buildSourceTabs(): View {
+        val row = LinearLayout(this)
+        row.setPadding(dp(16), dp(4), dp(16), dp(8))
+        tabSongs = chip("Songs") { showSource(0) }
+        tabRadio = chip("Radio") { showSource(1) }
+        row.addView(tabSongs, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+        row.addView(tabRadio, lp(WRAP, WRAP))
+        return row
+    }
+
+    private fun showSource(i: Int) {
+        songsHost.visibility = if (i == 0) View.VISIBLE else View.GONE
+        radioHost.visibility = if (i == 1) View.VISIBLE else View.GONE
+        styleChip(tabSongs, i == 0)
+        styleChip(tabRadio, i == 1)
+        if (i == 1 && !radioLoaded) {
+            radioLoaded = true
+            searchRadio("", "BD")
+        }
+    }
+
+    private fun buildRadioPage(): View {
+        val p = LinearLayout(this)
+        p.orientation = LinearLayout.VERTICAL
+
+        val bar = LinearLayout(this)
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(dp(16), 0, dp(16), dp(6))
+        radioInput = EditText(this)
+        radioInput.hint = "Search stations"
+        radioInput.setHintTextColor(GRAY)
+        radioInput.setTextColor(Color.WHITE)
+        radioInput.textSize = 15f
+        radioInput.setSingleLine(true)
+        radioInput.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        radioInput.background = grad(CARD, CARD, dp(22).toFloat())
+        radioInput.setPadding(dp(16), dp(10), dp(16), dp(10))
+        radioInput.setOnEditorActionListener { _, _, _ ->
+            searchRadio(radioInput.text.toString(), "")
+            true
+        }
+        bar.addView(radioInput, lp(0, WRAP, 1f))
+        val go = chip("Go") { searchRadio(radioInput.text.toString(), "") }
+        styleChip(go, true)
+        bar.addView(go, lp(WRAP, WRAP).apply { leftMargin = dp(8) })
+        p.addView(bar)
+
+        val quick = LinearLayout(this)
+        quick.setPadding(dp(16), 0, dp(16), dp(6))
+        val opts = listOf("Bangladesh" to "BD", "India" to "IN", "Pakistan" to "PK", "Top" to "")
+        for (o in opts) {
+            val c = chip(o.first) {
+                radioInput.setText("")
+                searchRadio("", o.second)
+            }
+            c.textSize = 13f
+            c.setPadding(dp(12), dp(6), dp(12), dp(6))
+            styleChip(c, false)
+            quick.addView(c, lp(WRAP, WRAP).apply { rightMargin = dp(6) })
+        }
+        p.addView(quick)
+
+        radioStatus = TextView(this)
+        radioStatus.setTextColor(GRAY)
+        radioStatus.textSize = 13f
+        radioStatus.setPadding(dp(20), dp(4), dp(20), dp(4))
+        p.addView(radioStatus)
+
+        val rl = ListView(this)
+        rl.divider = null
+        rl.dividerHeight = 0
+        rl.setSelector(android.R.color.transparent)
+        radioAdapter = StationAdapter()
+        rl.adapter = radioAdapter
+        rl.setOnItemClickListener { _, _, pos, _ ->
+            ensureService()
+            Player.playStation(this, pos)
+        }
+        p.addView(rl, lp(MATCH, 0, 1f))
+        return p
+    }
+
+    private fun searchRadio(query: String, country: String) {
+        radioStatus.text = "Searching..."
+        Radio.search(query.trim(), country) { found, err ->
+            runOnUiThread {
+                if (err != null) {
+                    radioStatus.text = "Could not load stations. Check your internet."
+                } else {
+                    Player.radio = found
+                    radioAdapter.notifyDataSetChanged()
+                    radioStatus.text = if (found.isEmpty()) "No stations found" else found.size.toString() + " stations"
+                }
+            }
+        }
+    }
+
+    private inner class StationAdapter : BaseAdapter() {
+        override fun getCount(): Int = Player.radio.size
+        override fun getItem(p: Int): Any = Player.radio[p]
+        override fun getItemId(p: Int): Long = Player.radio[p].id
+        override fun getView(pos: Int, cv: View?, parent: ViewGroup?): View {
+            val row = (cv as? Row) ?: Row(this@MainActivity)
+            row.bind(Player.radio[pos])
+            return row
+        }
+    }
+
     // ---------- remove / delete ----------
     private fun showLibraryMenu() {
         val items = arrayOf("Show hidden songs (" + Player.hiddenCount + ")", "Refresh list")
@@ -559,6 +696,10 @@ class MainActivity : Activity() {
     }
 
     private fun showOptions(s: Song) {
+        if (s.id < 0) {
+            Toast.makeText(this, "Live radio station", Toast.LENGTH_SHORT).show()
+            return
+        }
         val items = arrayOf("Remove from app (file stays on phone)", "Delete permanently from phone")
         AlertDialog.Builder(this).setTitle(s.title).setItems(items) { _, i ->
             if (i == 0) {
