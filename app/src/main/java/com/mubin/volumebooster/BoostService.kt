@@ -11,6 +11,9 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
 import kotlin.math.roundToInt
@@ -26,6 +29,8 @@ class BoostService : Service() {
         const val A_PREV = "com.mubin.volumebooster.PREV"
     }
 
+    private var session: MediaSession? = null
+
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -35,11 +40,39 @@ class BoostService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CH, "Music and booster", NotificationManager.IMPORTANCE_LOW)
         )
+        val s = MediaSession(this, "MubinPlayer")
+        s.setCallback(object : MediaSession.Callback() {
+            override fun onPlay() {
+                ensureLibrary()
+                if (!Player.isPlaying) Player.toggle(this@BoostService)
+            }
+            override fun onPause() {
+                if (Player.isPlaying) Player.toggle(this@BoostService)
+            }
+            override fun onSkipToNext() {
+                ensureLibrary()
+                Player.next(this@BoostService)
+            }
+            override fun onSkipToPrevious() {
+                ensureLibrary()
+                Player.prev(this@BoostService)
+            }
+            override fun onSeekTo(pos: Long) {
+                Player.seekTo(pos.toInt())
+            }
+            override fun onStop() {
+                Player.stop()
+            }
+        })
+        s.isActive = true
+        session = s
         Player.onState = { refreshNotification() }
     }
 
     override fun onDestroy() {
         Player.onState = null
+        try { session?.release() } catch (ex: Exception) {}
+        session = null
         super.onDestroy()
     }
 
@@ -58,7 +91,35 @@ class BoostService : Service() {
         if (checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) Player.load(this)
     }
 
+    private fun updateSession() {
+        val s = session ?: return
+        val c = Player.current
+        val md = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, c?.title ?: "Music Player By Mubin")
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, c?.artist ?: "")
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, Player.duration.toLong())
+            .build()
+        s.setMetadata(md)
+        val state = when {
+            c == null -> PlaybackState.STATE_STOPPED
+            Player.isPlaying -> PlaybackState.STATE_PLAYING
+            else -> PlaybackState.STATE_PAUSED
+        }
+        val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
+                PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or
+                PlaybackState.ACTION_STOP
+        val speed = if (state == PlaybackState.STATE_PLAYING) 1f else 0f
+        s.setPlaybackState(
+            PlaybackState.Builder()
+                .setActions(actions)
+                .setState(state, Player.position.toLong(), speed)
+                .build()
+        )
+    }
+
     private fun buildNotification(): Notification {
+        updateSession()
         val c = Player.current
         val playing = Player.isPlaying
         val open = PendingIntent.getActivity(
@@ -79,7 +140,11 @@ class BoostService : Service() {
             .addAction(action(3, A_NEXT, "Next", android.R.drawable.ic_media_next))
             .addAction(action(4, A_DOWN, "Vol -", R.drawable.ic_vol_down))
             .addAction(action(5, A_UP, "Vol +", R.drawable.ic_vol_up))
-            .setStyle(Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2))
+            .setStyle(
+                Notification.MediaStyle()
+                    .setMediaSession(session?.sessionToken)
+                    .setShowActionsInCompactView(0, 1, 2)
+            )
             .build()
     }
 
