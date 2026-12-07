@@ -82,6 +82,11 @@ object Player {
         } catch (ex: Exception) { false }
     }
 
+    val audioSession: Int
+        get() = try {
+            if (radioMode) (exo?.audioSessionId ?: 0) else (mp?.audioSessionId ?: 0)
+        } catch (e: Exception) { 0 }
+
     val index: Int get() = list().indexOfFirst { it.id == currentId }
     val current: Song?
         get() = if (radioMode) streamSong else songs.firstOrNull { it.id == currentId }

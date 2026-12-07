@@ -106,10 +106,23 @@ class MainActivity : Activity() {
     private var radioLang = 0
     private var radioReq = 0
     private val langChips = ArrayList<TextView>()
-    private val langNames = arrayOf("Bangla", "English", "Hindi", "★ Favorites")
-    private val langKeys: Array<List<String>> = arrayOf(
-        listOf("bengali", "bangla"), listOf("english"), listOf("hindi"), emptyList()
+    private val langNames = arrayOf("Bangla", "English", "Hindi", "Bangla News", "♥ Favorites")
+    private val FAV_TAB = 4
+    private val langFilters: Array<List<RadioFilter>> = arrayOf(
+        listOf(RadioFilter(language = "bengali"), RadioFilter(language = "bangla")),
+        listOf(RadioFilter(language = "english")),
+        listOf(RadioFilter(language = "hindi")),
+        listOf(
+            RadioFilter(language = "bengali", tag = "news"),
+            RadioFilter(language = "bangla", tag = "news"),
+            RadioFilter(country = "BD", tag = "news")
+        ),
+        emptyList()
     )
+    private lateinit var radioRestore: TextView
+    private lateinit var favBtn: IconView
+    private val HEART_RED = 0xFFFF4D79.toInt()
+    private var askedMic = false
 
     private fun dp(x: Int): Int = (x * resources.displayMetrics.density).toInt()
     private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
@@ -345,6 +358,7 @@ class MainActivity : Activity() {
         col.addView(miniTitle)
         col.addView(miniArtist)
         m.addView(col, lp(0, WRAP, 1f).apply { leftMargin = dp(12); rightMargin = dp(8) })
+        m.addView(MiniBars(this), lp(dp(24), dp(24)).apply { rightMargin = dp(6) })
         miniPlay = IconView(this, Ic.PLAY, Color.WHITE)
         miniPlay.setOnClickListener { ensureService(); Player.toggle(this) }
         m.addView(miniPlay, lp(dp(46), dp(46)))
@@ -366,7 +380,7 @@ class MainActivity : Activity() {
         init {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(7), dp(6), dp(7))
+            setPadding(dp(22), dp(9), dp(14), dp(9))
             addView(art, LinearLayout.LayoutParams(dp(54), dp(54)))
             val col = LinearLayout(c)
             col.orientation = LinearLayout.VERTICAL
@@ -380,7 +394,12 @@ class MainActivity : Activity() {
             col.addView(t1)
             col.addView(t2)
             addView(col, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(14); rightMargin = dp(6) })
-            more.setOnClickListener { val s = song; if (s != null) showOptions(s) }
+            more.setOnClickListener {
+                val s = song
+                if (s != null) {
+                    if (s.id < 0) toggleFav(s) else showOptions(s)
+                }
+            }
             addView(more, LinearLayout.LayoutParams(dp(40), dp(40)))
         }
 
@@ -388,7 +407,7 @@ class MainActivity : Activity() {
             song = s
             if (s.id < 0) {
                 val fav = Favs.isFav(context, s.id)
-                more.update(if (fav) Ic.STAR_FILLED else Ic.STAR, if (fav) 0xFFFFC107.toInt() else GRAY)
+                more.update(if (fav) Ic.HEART_FILLED else Ic.HEART, if (fav) HEART_RED else GRAY)
             } else {
                 more.update(Ic.MORE, GRAY)
             }
@@ -396,7 +415,10 @@ class MainActivity : Activity() {
             t2.text = s.artist
             val cur = s.id == Player.currentId
             t1.setTextColor(if (cur) ACCENT else Color.WHITE)
-            setBackgroundColor(if (cur) 0x1400E5FF else Color.TRANSPARENT)
+            val cardColor = if (cur) 0x2600E5FF else 0x14FFFFFF
+            background = android.graphics.drawable.InsetDrawable(
+                grad(cardColor, cardColor, dp(16).toFloat()), dp(10), dp(3), dp(10), dp(3)
+            )
             art.show(null)
             Art.load(context, s, dp(108)) { b -> if (song?.id == s.id) art.show(b) }
         }
@@ -439,16 +461,35 @@ class MainActivity : Activity() {
         now.gravity = Gravity.CENTER
         now.letterSpacing = 0.15f
         top.addView(now, lp(0, WRAP, 1f))
+        favBtn = IconView(this, Ic.HEART, Color.WHITE)
+        favBtn.visibility = View.GONE
+        favBtn.setOnClickListener {
+            val cs = Player.current
+            if (cs != null && cs.id < 0) toggleFav(cs)
+        }
+        top.addView(favBtn, lp(dp(44), dp(44)))
         val more = IconView(this, Ic.MORE, Color.WHITE)
         more.setOnClickListener { val s = Player.current; if (s != null) showOptions(s) }
         top.addView(more, lp(dp(44), dp(44)))
         f.addView(top)
 
         f.addView(View(this), lp(MATCH, 0, 1f))
-        val side = minOf(resources.displayMetrics.widthPixels - dp(48), dp(320))
-        bigArt = ArtBox(this, dp(32), dp(96))
-        bigArt.elevation = dp(18).toFloat()
-        f.addView(bigArt, lp(side, side).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        val side = minOf(
+            resources.displayMetrics.widthPixels - dp(48),
+            dp(330),
+            (resources.displayMetrics.heightPixels * 0.40f).toInt()
+        )
+        val dia = (side * 0.62f).toInt()
+        val wrap = FrameLayout(this)
+        wrap.clipChildren = false
+        val glowV = GlowView(this)
+        wrap.addView(glowV, FrameLayout.LayoutParams(MATCH, MATCH))
+        bigArt = ArtBox(this, dia / 2, dp(80))
+        bigArt.elevation = dp(12).toFloat()
+        wrap.addView(bigArt, FrameLayout.LayoutParams(dia, dia, Gravity.CENTER))
+        glowV.art = bigArt
+        f.addView(wrap, lp(side, side).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        f.addView(SpectrumView(this), lp(MATCH, dp(56)).apply { topMargin = dp(8) })
         f.addView(View(this), lp(MATCH, 0, 1f))
 
         fullTitle = TextView(this)
@@ -523,6 +564,15 @@ class MainActivity : Activity() {
 
     private fun openFull() {
         if (Player.current == null) return
+        if (!Vis.hasPerm(this) && !askedMic) {
+            askedMic = true
+            Toast.makeText(
+                this,
+                "Allow this permission for live music effects. Nothing is recorded.",
+                Toast.LENGTH_LONG
+            ).show()
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3)
+        }
         full.animate().cancel()
         full.visibility = View.VISIBLE
         full.translationY = frame.height.toFloat()
@@ -566,6 +616,13 @@ class MainActivity : Activity() {
             miniArtist.text = c.artist
             fullTitle.text = c.title
             fullArtist.text = c.artist
+            if (c.id < 0) {
+                val fv = Favs.isFav(this, c.id)
+                favBtn.visibility = View.VISIBLE
+                favBtn.update(if (fv) Ic.HEART_FILLED else Ic.HEART, if (fv) HEART_RED else Color.WHITE)
+            } else {
+                favBtn.visibility = View.GONE
+            }
             val ic = if (playing) Ic.PAUSE else Ic.PLAY
             miniPlay.update(ic, Color.WHITE)
             fullPlay.update(ic, Color.WHITE)
@@ -709,23 +766,37 @@ class MainActivity : Activity() {
         bar.addView(go, lp(WRAP, WRAP).apply { leftMargin = dp(8) })
         p.addView(bar)
 
-        val quick = LinearLayout(this)
-        quick.setPadding(dp(16), 0, dp(16), dp(6))
+        val quick1 = LinearLayout(this)
+        quick1.setPadding(dp(16), 0, dp(16), dp(4))
+        val quick2 = LinearLayout(this)
+        quick2.setPadding(dp(16), 0, dp(16), dp(6))
         for (k in langNames.indices) {
             val c = chip(langNames[k]) { selectLang(k) }
             c.textSize = 13f
-            c.setPadding(dp(12), dp(6), dp(12), dp(6))
+            c.setPadding(dp(14), dp(6), dp(14), dp(6))
             langChips.add(c)
-            quick.addView(c, lp(WRAP, WRAP).apply { rightMargin = dp(6) })
+            val target = if (k < 3) quick1 else quick2
+            target.addView(c, lp(WRAP, WRAP).apply { rightMargin = dp(6) })
         }
-        p.addView(quick)
+        p.addView(quick1)
+        p.addView(quick2)
         styleLangs()
 
+        val srow = LinearLayout(this)
+        srow.gravity = Gravity.CENTER_VERTICAL
         radioStatus = TextView(this)
         radioStatus.setTextColor(GRAY)
         radioStatus.textSize = 13f
-        radioStatus.setPadding(dp(20), dp(4), dp(20), dp(4))
-        p.addView(radioStatus)
+        radioStatus.setPadding(dp(20), dp(4), dp(8), dp(4))
+        srow.addView(radioStatus, lp(0, WRAP, 1f))
+        radioRestore = TextView(this)
+        radioRestore.setTextColor(ACCENT)
+        radioRestore.textSize = 12f
+        radioRestore.setPadding(dp(8), dp(4), dp(20), dp(4))
+        radioRestore.setOnClickListener { confirmRestore() }
+        srow.addView(radioRestore, lp(WRAP, WRAP))
+        p.addView(srow)
+        updateRestore()
 
         val rl = ListView(this)
         rl.divider = null
@@ -736,6 +807,11 @@ class MainActivity : Activity() {
         rl.setOnItemClickListener { _, _, pos, _ ->
             ensureService()
             Player.playStation(this, pos)
+        }
+        rl.setOnItemLongClickListener { _, _, pos, _ ->
+            val st = Player.radio.getOrNull(pos)
+            if (st != null) showStationMenu(st)
+            true
         }
         p.addView(rl, lp(MATCH, 0, 1f))
         return p
@@ -753,21 +829,23 @@ class MainActivity : Activity() {
 
     private fun searchRadio() {
         radioReq++
-        if (radioLang == 3) {
+        if (radioLang == FAV_TAB) {
             showFavs()
             return
         }
         val req = radioReq
         radioStatus.text = "Searching..."
-        Radio.search(radioInput.text.toString().trim(), langKeys[radioLang]) { found, err ->
+        Radio.search(radioInput.text.toString().trim(), langFilters[radioLang]) { found, err ->
             runOnUiThread {
                 if (req == radioReq) {
                     if (err != null) {
                         radioStatus.text = "Could not load stations. Check your internet."
                     } else {
-                        Player.radio = found
+                        val vis = found.filter { !Hidden.has(this, it.id) }
+                        Player.radio = vis
                         radioAdapter.notifyDataSetChanged()
-                        radioStatus.text = if (found.isEmpty()) "No stations found" else found.size.toString() + " stations"
+                        radioStatus.text = if (vis.isEmpty()) "No stations found" else vis.size.toString() + " stations"
+                        updateRestore()
                     }
                 }
             }
@@ -918,17 +996,70 @@ class MainActivity : Activity() {
         }.show()
     }
 
+    private fun toggleFav(s: Song) {
+        val now = Favs.toggle(this, s)
+        Toast.makeText(
+            this,
+            if (now) "Added to favorites" else "Removed from favorites",
+            Toast.LENGTH_SHORT
+        ).show()
+        if (::radioAdapter.isInitialized) {
+            if (radioLang == FAV_TAB) showFavs() else radioAdapter.notifyDataSetChanged()
+        }
+        refreshMusic()
+    }
+
+    private fun showStationMenu(s: Song) {
+        val fav = Favs.isFav(this, s.id)
+        val items = arrayOf(
+            if (fav) "Remove from favorites" else "Add to favorites",
+            "Remove this channel from my lists"
+        )
+        AlertDialog.Builder(this).setTitle(s.title).setItems(items) { _, i ->
+            if (i == 0) toggleFav(s) else confirmRemoveStation(s)
+        }.show()
+    }
+
+    private fun confirmRemoveStation(s: Song) {
+        AlertDialog.Builder(this)
+            .setTitle("Remove channel?")
+            .setMessage("\"" + s.title + "\" will no longer appear in your lists. You can restore removed channels anytime from the Radio tab.")
+            .setPositiveButton("Remove") { _, _ ->
+                Hidden.hide(this, s.id)
+                if (Favs.isFav(this, s.id)) Favs.toggle(this, s)
+                Player.radio = Player.radio.filter { it.id != s.id }
+                if (::radioAdapter.isInitialized) radioAdapter.notifyDataSetChanged()
+                if (radioLang == FAV_TAB) showFavs()
+                updateRestore()
+                refreshMusic()
+                Toast.makeText(this, "Channel removed", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun updateRestore() {
+        val n = Hidden.count(this)
+        radioRestore.visibility = if (n > 0) View.VISIBLE else View.GONE
+        radioRestore.text = "Restore removed (" + n.toString() + ")"
+    }
+
+    private fun confirmRestore() {
+        AlertDialog.Builder(this)
+            .setTitle("Restore removed channels?")
+            .setMessage("All channels you removed will appear in the lists again.")
+            .setPositiveButton("Restore") { _, _ ->
+                Hidden.clear(this)
+                updateRestore()
+                searchRadio()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun showOptions(s: Song) {
         if (s.id < 0) {
-            val now = Favs.toggle(this, s)
-            Toast.makeText(
-                this,
-                if (now) "Added to favorites" else "Removed from favorites",
-                Toast.LENGTH_SHORT
-            ).show()
-            if (::radioAdapter.isInitialized) {
-                if (radioLang == 3) showFavs() else radioAdapter.notifyDataSetChanged()
-            }
+            showStationMenu(s)
             return
         }
         val items = ArrayList<String>()
@@ -1362,6 +1493,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        Vis.release()
         Player.onChange = null
         handler.removeCallbacks(tick)
         if (watching) {

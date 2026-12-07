@@ -7,6 +7,8 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.Executors
 
+data class RadioFilter(val language: String = "", val tag: String = "", val country: String = "")
+
 object Radio {
     private val pool = Executors.newSingleThreadExecutor()
     private val hosts = listOf(
@@ -16,14 +18,14 @@ object Radio {
         "https://de2.api.radio-browser.info"
     )
 
-    fun search(name: String, languages: List<String>, cb: (List<Song>, String?) -> Unit) {
+    fun search(name: String, filters: List<RadioFilter>, cb: (List<Song>, String?) -> Unit) {
         pool.execute {
             val merged = ArrayList<Song>()
             val seen = HashSet<Long>()
             var okAny = false
-            val langs = if (languages.isEmpty()) listOf("") else languages
-            for (lang in langs) {
-                val part = fetch(name, lang)
+            val fs = if (filters.isEmpty()) listOf(RadioFilter()) else filters
+            for (f in fs) {
+                val part = fetch(name, f)
                 if (part != null) {
                     okAny = true
                     for (s in part) {
@@ -35,12 +37,14 @@ object Radio {
         }
     }
 
-    private fun fetch(name: String, lang: String): List<Song>? {
+    private fun fetch(name: String, f: RadioFilter): List<Song>? {
         for (h in hosts) {
             try {
                 var u = h + "/json/stations/search?limit=60&hidebroken=true&order=clickcount&reverse=true"
                 if (name.isNotEmpty()) u += "&name=" + URLEncoder.encode(name, "UTF-8")
-                if (lang.isNotEmpty()) u += "&language=" + URLEncoder.encode(lang, "UTF-8")
+                if (f.language.isNotEmpty()) u += "&language=" + URLEncoder.encode(f.language, "UTF-8")
+                if (f.tag.isNotEmpty()) u += "&tag=" + URLEncoder.encode(f.tag, "UTF-8")
+                if (f.country.isNotEmpty()) u += "&countrycode=" + URLEncoder.encode(f.country, "UTF-8")
                 val c = URL(u).openConnection() as HttpURLConnection
                 c.connectTimeout = 8000
                 c.readTimeout = 12000

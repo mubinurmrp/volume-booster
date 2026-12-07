@@ -131,3 +131,44 @@ object Playlists {
         write(c, o)
     }
 }
+
+object Hidden {
+    private var cache: HashSet<Long>? = null
+
+    private fun prefs(c: Context) = c.getSharedPreferences("radio_hidden", Context.MODE_PRIVATE)
+
+    private fun ids(c: Context): HashSet<Long> {
+        val cur = cache
+        if (cur != null) return cur
+        val set = HashSet<Long>()
+        val saved = prefs(c).getStringSet("ids", emptySet()) ?: emptySet()
+        for (x in saved) {
+            val v = x.toLongOrNull()
+            if (v != null) set.add(v)
+        }
+        cache = set
+        return set
+    }
+
+    private fun save(c: Context, set: HashSet<Long>) {
+        val out = HashSet<String>()
+        for (x in set) out.add(x.toString())
+        prefs(c).edit().putStringSet("ids", out).apply()
+    }
+
+    fun has(c: Context, id: Long): Boolean = ids(c).contains(id)
+
+    fun count(c: Context): Int = ids(c).size
+
+    fun hide(c: Context, id: Long) {
+        val set = ids(c)
+        set.add(id)
+        save(c, set)
+    }
+
+    fun clear(c: Context) {
+        val set = ids(c)
+        set.clear()
+        save(c, set)
+    }
+}
