@@ -151,7 +151,10 @@ class BoostService : Service() {
         return Notification.Builder(this, CH)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(c?.title ?: "Music Player By Mubin")
-            .setContentText(c?.artist ?: "Booster is running in background")
+            .setContentText(
+                if (Recorder.recording) "● Recording: " + Recorder.title
+                else (c?.artist ?: "Booster is running in background")
+            )
             .setContentIntent(open)
             .setLargeIcon(art)
             .setOngoing(true)

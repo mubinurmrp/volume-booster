@@ -37,6 +37,7 @@ object Ic {
     const val STAR_FILLED = 14
     const val HEART = 15
     const val HEART_FILLED = 16
+    const val REC = 17
 }
 
 fun grad(c1: Int, c2: Int, r: Float = 0f,
@@ -183,6 +184,10 @@ class IconView(ctx: Context, var type: Int, var color: Int = Color.WHITE) : View
                 hp.cubicTo(22f, 11f, 20f, 14.5f, 12f, 21f)
                 hp.close()
                 if (type == Ic.HEART_FILLED) c.drawPath(hp, fill) else c.drawPath(hp, line)
+            }
+            Ic.REC -> {
+                c.drawCircle(12f, 12f, 9f, line)
+                c.drawCircle(12f, 12f, 4.8f, fill)
             }
             Ic.DOWN -> {
                 p.moveTo(6f, 9f); p.lineTo(12f, 15f); p.lineTo(18f, 9f)

@@ -123,6 +123,9 @@ class MainActivity : Activity() {
     private lateinit var favBtn: IconView
     private val HEART_RED = 0xFFFF4D79.toInt()
     private var askedMic = false
+    private lateinit var recBtn: IconView
+    private lateinit var recLabel: TextView
+    private var volLong = false
 
     private fun dp(x: Int): Int = (x * resources.displayMetrics.density).toInt()
     private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
@@ -135,6 +138,7 @@ class MainActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             updateProgress()
+            refreshRec()
             handler.postDelayed(this, 500)
         }
     }
@@ -156,11 +160,88 @@ class MainActivity : Activity() {
         restoreState()
         ready = true
         startBoost()
+        Recorder.onDone = { runOnUiThread { if (hasAudioPerm()) loadSongs() } }
         if (hasAudioPerm()) loadSongs()
         val miss = needed().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (miss.isNotEmpty()) requestPermissions(miss.toTypedArray(), 2)
         if (!AudioEngine.supported) {
             Toast.makeText(this, "Boost is not supported on this phone", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // ---------- hold volume keys to change songs (while the app is open) ----------
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        val vol = keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+        if (vol && Player.isPlaying) {
+            if (event.repeatCount == 0) {
+                volLong = false
+                event.startTracking()
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyLongPress(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        val vol = keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+        if (vol && Player.isPlaying) {
+            volLong = true
+            ensureService()
+            if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) Player.next(this) else Player.prev(this)
+            return true
+        }
+        return super.onKeyLongPress(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        val vol = keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+        if (vol) {
+            if (volLong) {
+                volLong = false
+                return true
+            }
+            if (Player.isPlaying) {
+                am.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) AudioManager.ADJUST_RAISE
+                    else AudioManager.ADJUST_LOWER,
+                    AudioManager.FLAG_SHOW_UI
+                )
+                return true
+            }
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    override fun onDestroy() {
+        Recorder.onDone = null
+        super.onDestroy()
+    }
+
+    private fun openKeySettings() {
+        Toast.makeText(
+            this,
+            "Find \"Music Player By Mubin\" in the list and turn it on",
+            Toast.LENGTH_LONG
+        ).show()
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun refreshRec() {
+        if (!::recLabel.isInitialized) return
+        if (Recorder.recording) {
+            recLabel.visibility = View.VISIBLE
+            recLabel.text = "● REC  " + fmt(Recorder.elapsedSec() * 1000) + "  ·  " + Recorder.title + "  (tap to stop)"
+            recBtn.update(Ic.REC, HEART_RED)
+        } else {
+            recLabel.visibility = View.GONE
+            recBtn.update(Ic.REC, Color.WHITE)
         }
     }
 
@@ -468,6 +549,18 @@ class MainActivity : Activity() {
             if (cs != null && cs.id < 0) toggleFav(cs)
         }
         top.addView(favBtn, lp(dp(44), dp(44)))
+        recBtn = IconView(this, Ic.REC, Color.WHITE)
+        recBtn.visibility = View.GONE
+        recBtn.setOnClickListener {
+            val cs = Player.current
+            if (Recorder.recording) {
+                Recorder.stop()
+            } else if (cs != null && cs.id < 0) {
+                ensureService()
+                Recorder.start(this, cs)
+            }
+        }
+        top.addView(recBtn, lp(dp(44), dp(44)))
         val more = IconView(this, Ic.MORE, Color.WHITE)
         more.setOnClickListener { val s = Player.current; if (s != null) showOptions(s) }
         top.addView(more, lp(dp(44), dp(44)))
@@ -505,6 +598,15 @@ class MainActivity : Activity() {
         fullArtist.ellipsize = TextUtils.TruncateAt.END
         f.addView(fullTitle, lp(MATCH, WRAP))
         f.addView(fullArtist, lp(MATCH, WRAP))
+        recLabel = TextView(this)
+        recLabel.setTextColor(HEART_RED)
+        recLabel.textSize = 13f
+        recLabel.visibility = View.GONE
+        recLabel.maxLines = 1
+        recLabel.ellipsize = TextUtils.TruncateAt.END
+        recLabel.setPadding(0, dp(6), 0, 0)
+        recLabel.setOnClickListener { Recorder.stop() }
+        f.addView(recLabel, lp(MATCH, WRAP))
 
         seekFull = TouchSeek(this)
         tint(seekFull)
@@ -620,8 +722,10 @@ class MainActivity : Activity() {
                 val fv = Favs.isFav(this, c.id)
                 favBtn.visibility = View.VISIBLE
                 favBtn.update(if (fv) Ic.HEART_FILLED else Ic.HEART, if (fv) HEART_RED else Color.WHITE)
+                recBtn.visibility = View.VISIBLE
             } else {
                 favBtn.visibility = View.GONE
+                recBtn.visibility = View.GONE
             }
             val ic = if (playing) Ic.PAUSE else Ic.PLAY
             miniPlay.update(ic, Color.WHITE)
@@ -778,6 +882,11 @@ class MainActivity : Activity() {
             val target = if (k < 3) quick1 else quick2
             target.addView(c, lp(WRAP, WRAP).apply { rightMargin = dp(6) })
         }
+        val addLink = chip("+ Add link") { askStation() }
+        addLink.textSize = 13f
+        addLink.setPadding(dp(14), dp(6), dp(14), dp(6))
+        styleChip(addLink, false)
+        quick2.addView(addLink, lp(WRAP, WRAP))
         p.addView(quick1)
         p.addView(quick2)
         styleLangs()
@@ -988,12 +1097,52 @@ class MainActivity : Activity() {
 
     // ---------- remove / delete ----------
     private fun showLibraryMenu() {
-        val items = arrayOf("Show hidden songs (" + Player.hiddenCount + ")", "Refresh list")
+        val items = arrayOf(
+            "Show hidden songs (" + Player.hiddenCount + ")",
+            "Refresh list",
+            "Hold volume keys to change songs"
+        )
         AlertDialog.Builder(this).setItems(items) { _, i ->
-            if (i == 0) Player.unhideAll(this) else Player.load(this)
-            refreshList()
-            refreshMusic()
+            if (i == 2) {
+                openKeySettings()
+            } else {
+                if (i == 0) Player.unhideAll(this) else Player.load(this)
+                refreshList()
+                refreshMusic()
+            }
         }.show()
+    }
+
+    private fun askStation() {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(8), dp(20), 0)
+        val nameIn = EditText(this)
+        nameIn.hint = "Channel name"
+        nameIn.setSingleLine(true)
+        val urlIn = EditText(this)
+        urlIn.hint = "Stream link (starts with http)"
+        urlIn.setSingleLine(true)
+        box.addView(nameIn)
+        box.addView(urlIn)
+        AlertDialog.Builder(this)
+            .setTitle("Add channel by link")
+            .setView(box)
+            .setPositiveButton("Add") { _, _ ->
+                val u = urlIn.text.toString().trim()
+                val n = nameIn.text.toString().trim()
+                if (!u.startsWith("http", true) || n.isEmpty()) {
+                    Toast.makeText(this, "Enter a name and a link starting with http", Toast.LENGTH_LONG).show()
+                } else {
+                    val id = -(Math.abs(u.hashCode().toLong()) + 1L)
+                    val st = Song(id, n, "My channel", android.net.Uri.parse(u))
+                    if (!Favs.isFav(this, id)) Favs.toggle(this, st)
+                    Toast.makeText(this, "Added to Favorites", Toast.LENGTH_SHORT).show()
+                    if (radioLang == FAV_TAB) showFavs()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun toggleFav(s: Song) {
@@ -1378,7 +1527,8 @@ class MainActivity : Activity() {
         val mem = prefs.getBoolean("memory", true)
         val items = arrayOf(
             "Maximum boost: ${maxDb.toInt()} dB",
-            "Booster memory: " + (if (mem) "ON" else "OFF")
+            "Booster memory: " + (if (mem) "ON" else "OFF"),
+            "Hold volume keys to change songs"
         )
         AlertDialog.Builder(this).setTitle("Settings").setItems(items) { _, i ->
             if (i == 0) {
@@ -1389,8 +1539,10 @@ class MainActivity : Activity() {
                     prefs.edit().putFloat("maxDb", maxDb).apply()
                     applyLevel(level)
                 }.show()
-            } else {
+            } else if (i == 1) {
                 prefs.edit().putBoolean("memory", !mem).apply()
+            } else {
+                openKeySettings()
             }
         }.show()
     }

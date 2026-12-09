@@ -1,0 +1,3 @@
+<resources>
+    <string name="key_service_desc">Lets you hold the volume buttons to change songs, even when the screen is off. Only the two volume keys are read. Nothing else is collected.</string>
+</resources>
