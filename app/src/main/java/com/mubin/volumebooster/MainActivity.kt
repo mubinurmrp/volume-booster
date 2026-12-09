@@ -221,18 +221,6 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun openKeySettings() {
-        Toast.makeText(
-            this,
-            "Find \"Music Player By Mubin\" in the list and turn it on",
-            Toast.LENGTH_LONG
-        ).show()
-        try {
-            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (e: Exception) {
-        }
-    }
-
     private fun refreshRec() {
         if (!::recLabel.isInitialized) return
         if (Recorder.recording) {
@@ -1097,19 +1085,11 @@ class MainActivity : Activity() {
 
     // ---------- remove / delete ----------
     private fun showLibraryMenu() {
-        val items = arrayOf(
-            "Show hidden songs (" + Player.hiddenCount + ")",
-            "Refresh list",
-            "Hold volume keys to change songs"
-        )
+        val items = arrayOf("Show hidden songs (" + Player.hiddenCount + ")", "Refresh list")
         AlertDialog.Builder(this).setItems(items) { _, i ->
-            if (i == 2) {
-                openKeySettings()
-            } else {
-                if (i == 0) Player.unhideAll(this) else Player.load(this)
-                refreshList()
-                refreshMusic()
-            }
+            if (i == 0) Player.unhideAll(this) else Player.load(this)
+            refreshList()
+            refreshMusic()
         }.show()
     }
 
@@ -1527,8 +1507,7 @@ class MainActivity : Activity() {
         val mem = prefs.getBoolean("memory", true)
         val items = arrayOf(
             "Maximum boost: ${maxDb.toInt()} dB",
-            "Booster memory: " + (if (mem) "ON" else "OFF"),
-            "Hold volume keys to change songs"
+            "Booster memory: " + (if (mem) "ON" else "OFF")
         )
         AlertDialog.Builder(this).setTitle("Settings").setItems(items) { _, i ->
             if (i == 0) {
@@ -1539,10 +1518,8 @@ class MainActivity : Activity() {
                     prefs.edit().putFloat("maxDb", maxDb).apply()
                     applyLevel(level)
                 }.show()
-            } else if (i == 1) {
-                prefs.edit().putBoolean("memory", !mem).apply()
             } else {
-                openKeySettings()
+                prefs.edit().putBoolean("memory", !mem).apply()
             }
         }.show()
     }
