@@ -123,6 +123,7 @@ class MainActivity : Activity() {
     private lateinit var favBtn: IconView
     private val HEART_RED = 0xFFFF4D79.toInt()
     private var askedMic = false
+    private lateinit var goLive: GoLivePanel
     private lateinit var recBtn: IconView
     private lateinit var recLabel: TextView
     private var volLong = false
@@ -286,6 +287,9 @@ class MainActivity : Activity() {
         full = buildFullPlayer()
         full.visibility = View.GONE
         frame.addView(full, FrameLayout.LayoutParams(MATCH, MATCH))
+        goLive = GoLivePanel(this) { closeLive() }
+        goLive.visibility = View.GONE
+        frame.addView(goLive, FrameLayout.LayoutParams(MATCH, MATCH))
         setContentView(frame)
         setNav(0)
     }
@@ -348,6 +352,15 @@ class MainActivity : Activity() {
         col.addView(t)
         col.addView(countView)
         head.addView(col, lp(0, WRAP, 1f))
+        val liveBtn = TextView(this)
+        liveBtn.text = "● Go Live"
+        liveBtn.textSize = 13f
+        liveBtn.setTextColor(HEART_RED)
+        liveBtn.setTypeface(null, Typeface.BOLD)
+        liveBtn.setPadding(dp(14), dp(7), dp(14), dp(7))
+        liveBtn.background = grad(0x22FF4D79, 0x22FF4D79, dp(18).toFloat())
+        liveBtn.setOnClickListener { openLive() }
+        head.addView(liveBtn, lp(WRAP, WRAP).apply { rightMargin = dp(6) })
         val more = IconView(this, Ic.MORE, Color.WHITE)
         more.setOnClickListener { showLibraryMenu() }
         head.addView(more, lp(dp(44), dp(44)))
@@ -652,6 +665,19 @@ class MainActivity : Activity() {
         return f
     }
 
+    private fun openLive() {
+        goLive.animate().cancel()
+        goLive.visibility = View.VISIBLE
+        goLive.translationY = frame.height.toFloat()
+        goLive.animate().translationY(0f).setDuration(260).start()
+        goLive.refresh()
+    }
+
+    private fun closeLive() {
+        goLive.animate().translationY(frame.height.toFloat()).setDuration(220)
+            .withEndAction { goLive.visibility = View.GONE }.start()
+    }
+
     private fun openFull() {
         if (Player.current == null) return
         if (!Vis.hasPerm(this) && !askedMic) {
@@ -678,6 +704,7 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         when {
+            goLive.visibility == View.VISIBLE -> closeLive()
             full.visibility == View.VISIBLE -> closeFull()
             pager.page == 1 -> pager.go(0)
             else -> super.onBackPressed()
