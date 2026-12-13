@@ -103,7 +103,7 @@ object Broadcaster {
 
     private fun running(my: Int): Boolean = !stopFlag && my == session
 
-    private fun setStatus(s: String) {
+    private fun updateStatus(s: String) {
         status = s
         ui.post { onStatus?.invoke() }
     }
@@ -130,7 +130,7 @@ object Broadcaster {
         packets.clear()
         musicQ.clear()
         live = true
-        setStatus("Starting...")
+        updateStatus("Starting...")
         val t1 = Thread { sendLoop(cfg, my) }
         val t2 = Thread { mixLoop(cfg, my) }
         val t3 = Thread { feedLoop(app, my) }
@@ -158,9 +158,9 @@ object Broadcaster {
         micLevel = 0f
         if (err.isNotEmpty()) {
             lastError = err
-            setStatus("Stopped: " + err)
+            updateStatus("Stopped: " + err)
         } else if (wasLive) {
-            setStatus("Offline")
+            updateStatus("Offline")
         }
     }
 
@@ -273,7 +273,7 @@ object Broadcaster {
             while (running(my)) {
                 try {
                     if (out == null) {
-                        setStatus("Connecting...")
+                        updateStatus("Connecting...")
                         val s = openSource(cfg)
                         sock = s
                         out = s.getOutputStream()
@@ -281,7 +281,7 @@ object Broadcaster {
                         packets.clear()
                         if (startedAt == 0L) startedAt = System.currentTimeMillis()
                         connected = true
-                        setStatus("LIVE")
+                        updateStatus("LIVE")
                     }
                     val p = packets.poll(500, TimeUnit.MILLISECONDS)
                     val o = out
@@ -302,7 +302,7 @@ object Broadcaster {
                         failFrom(my, "Connection lost: " + (e.message ?: "network error"))
                         break
                     }
-                    setStatus("Reconnecting (" + attempts + ")...")
+                    updateStatus("Reconnecting (" + attempts + ")...")
                     nap(2500)
                 }
             }
